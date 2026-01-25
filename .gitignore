@@ -1,0 +1,141 @@
+# ===========================
+# Node.js / Frontend (hive)
+# ===========================
+node_modules/
+dist/
+dist-ssr/
+*.local
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+# ===========================
+# Python / Backend (hive-coordinator)
+# ===========================
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+downloads/
+eggs/
+.eggs/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+*.manifest
+*.spec
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Virtual environments
+.venv/
+venv/
+env/
+ENV/
+env.bak/
+venv.bak/
+
+# Test / Coverage
+htmlcov/
+.tox/
+.nox/
+.coverage
+.coverage.*
+.cache/
+nosetests.xml
+coverage.xml
+*.cover
+*.py,cover
+.hypothesis/
+.pytest_cache/
+
+# Translations
+*.mo
+*.pot
+
+# ===========================
+# Rust / Tauri
+# ===========================
+**/target/
+**/gen/schemas
+
+# ===========================
+# Environment & Secrets
+# ===========================
+.env
+.env.local
+.env.*.local
+.env.production
+.env.staging
+
+# ===========================
+# Claude Code
+# ===========================
+**/.claude/logs/
+**/settings.local.json
+
+# ===========================
+# IDE & Editors
+# ===========================
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# ===========================
+# OS Files
+# ===========================
+.DS_Store
+Thumbs.db
+Desktop.ini
+nul
+
+# ===========================
+# Binaries & Executables
+# ===========================
+*.exe
+*.dll
+*.dylib
+
+# ===========================
+# Database files
+# ===========================
+*.db
+*.sqlite3
+
+# ===========================
+# Logs
+# ===========================
+logs/
+*.log
+
+# ===========================
+# Docker volumes / data
+# ===========================
+docker/data/
+docker/volumes/
+
+# ===========================
+# Inference / Model files
+# ===========================
+*.safetensors
+*.ckpt
+*.bin
+*.onnx

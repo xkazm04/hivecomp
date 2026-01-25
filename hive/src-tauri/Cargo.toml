@@ -1,0 +1,117 @@
+[package]
+name = "hive"
+version = "0.1.0"
+description = "GPU Hive - P2P Image Inference Network"
+authors = ["GPU Hive Team"]
+edition = "2021"
+
+[lib]
+name = "hive_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# Tauri
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-opener = "2"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Async runtime
+tokio = { version = "1", features = ["full", "sync", "time", "macros", "rt-multi-thread"] }
+
+# GPU monitoring (NVIDIA)
+nvml-wrapper = "0.10"
+
+# System info & process monitoring
+sysinfo = "0.31"
+
+# Database
+sqlx = { version = "0.8", features = ["runtime-tokio", "sqlite"] }
+
+# HTTP client
+reqwest = { version = "0.12", features = ["json", "stream"] }
+
+# WebSocket
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+
+# File paths
+directories = "5"
+
+# Logging & instrumentation
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# UUID generation
+uuid = { version = "1", features = ["v4"] }
+
+# Futures utilities
+futures = "0.3"
+
+# Async trait support
+async-trait = "0.1"
+
+# Error handling
+thiserror = "1"
+
+# Lazy static for global state
+lazy_static = "1.4"
+
+# Base64 encoding
+base64 = "0.22"
+
+# ZIP extraction
+zip = "2.1"
+
+# Cryptography (E2E encryption and signature verification)
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+chacha20poly1305 = "0.10"
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+zeroize = "1.8"
+
+# Sync primitives
+parking_lot = "0.12"
+
+# WebRTC for direct P2P communication
+webrtc = "0.11"
+
+# Futures utilities
+futures-util = "0.3"
+
+# Tokio utilities (CancellationToken for safe async cancellation)
+tokio-util = "0.7"
+
+# TypeScript type generation
+specta = { version = "2.0.0-rc.22", features = ["derive"] }
+tauri-specta = { version = "2.0.0-rc.20", features = ["derive", "typescript"] }
+
+# Image generation (test image output)
+image = "0.25"
+
+# Temp files for character DNA embeddings
+tempfile = "3"
+
+# Windows-specific APIs
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.58", features = [
+    "Win32_Foundation",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_System_Threading",
+    "Win32_System_ProcessStatus",
+    "Win32_System_JobObjects",
+    "Win32_Security",
+] }
+
+[dev-dependencies]
+tempfile = "3"

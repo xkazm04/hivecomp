@@ -1,0 +1,152 @@
+version: "3.9"
+
+services:
+  # =============================================================================
+  # Infrastructure
+  # =============================================================================
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: gpuhive
+      POSTGRES_PASSWORD: gpuhive
+      POSTGRES_DB: gpuhive
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U gpuhive"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  redis:
+    image: redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    command: redis-server --appendonly yes
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  nats:
+    image: nats:2.10-alpine
+    ports:
+      - "4222:4222"   # Client connections
+      - "8222:8222"   # HTTP monitoring
+      - "6222:6222"   # Cluster routing
+    command:
+      - "--jetstream"
+      - "--store_dir=/data"
+      - "--http_port=8222"
+      - "--name=hive-nats"
+    volumes:
+      - nats_data:/data
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://localhost:8222/healthz"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  # =============================================================================
+  # Application Services
+  # =============================================================================
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.service
+    command: ["python", "-m", "services.api.main"]
+    environment:
+      SERVICE_NAME: api
+      DATABASE_URL: postgresql+asyncpg://gpuhive:gpuhive@postgres/gpuhive
+      REDIS_URL: redis://redis:6379/0
+      NATS_URL: nats://nats:4222
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+
+  dispatcher:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.service
+    command: ["python", "-m", "services.dispatcher.main"]
+    environment:
+      SERVICE_NAME: dispatcher
+      DISPATCHER_ID: dispatcher-${HOSTNAME:-1}
+      DATABASE_URL: postgresql+asyncpg://gpuhive:gpuhive@postgres/gpuhive
+      REDIS_URL: redis://redis:6379/0
+      NATS_URL: nats://nats:4222
+    ports:
+      - "8001:8001"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+
+  matcher:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.service
+    command: ["python", "-m", "services.matcher.main"]
+    environment:
+      SERVICE_NAME: matcher
+      DATABASE_URL: postgresql+asyncpg://gpuhive:gpuhive@postgres/gpuhive
+      REDIS_URL: redis://redis:6379/0
+      NATS_URL: nats://nats:4222
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+
+  payment:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.service
+    command: ["python", "-m", "services.payment.main"]
+    environment:
+      SERVICE_NAME: payment
+      DATABASE_URL: postgresql+asyncpg://gpuhive:gpuhive@postgres/gpuhive
+      REDIS_URL: redis://redis:6379/0
+      NATS_URL: nats://nats:4222
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_healthy
+    deploy:
+      replicas: 1
+    restart: unless-stopped
+
+volumes:
+  postgres_data:
+  redis_data:
+  nats_data:

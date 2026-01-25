@@ -1,0 +1,4 @@
+npx lint-staged
+
+# Check for TODO comments without issue references
+node scripts/check-todos.js

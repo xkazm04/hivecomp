@@ -1,0 +1,39 @@
+# Development overrides - use with: docker-compose -f docker/docker-compose.yml -f docker/docker-compose.dev.yml up
+version: "3.9"
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.service
+    volumes:
+      - ../shared:/app/shared:ro
+      - ../services:/app/services:ro
+    environment:
+      DEBUG: "true"
+      ENVIRONMENT: development
+    command: ["python", "-m", "services.api.main", "--reload"]
+
+  dispatcher:
+    volumes:
+      - ../shared:/app/shared:ro
+      - ../services:/app/services:ro
+    environment:
+      DEBUG: "true"
+      ENVIRONMENT: development
+
+  matcher:
+    volumes:
+      - ../shared:/app/shared:ro
+      - ../services:/app/services:ro
+    environment:
+      DEBUG: "true"
+      ENVIRONMENT: development
+
+  payment:
+    volumes:
+      - ../shared:/app/shared:ro
+      - ../services:/app/services:ro
+    environment:
+      DEBUG: "true"
+      ENVIRONMENT: development

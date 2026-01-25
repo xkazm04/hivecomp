@@ -1,0 +1,32 @@
+# Extraction Service Dockerfile - with ML dependencies
+FROM python:3.11-slim
+
+WORKDIR /app
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y \
+    gcc \
+    libpq-dev \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Python dependencies
+COPY requirements-extraction.txt .
+RUN pip install --no-cache-dir -r requirements-extraction.txt
+
+# Copy application code
+COPY . .
+
+# Create non-root user
+RUN useradd -m -u 1000 appuser && chown -R appuser:appuser /app
+
+# Create models directory for InsightFace
+RUN mkdir -p /app/models && chown -R appuser:appuser /app/models
+
+USER appuser
+
+# Set environment
+ENV PYTHONPATH=/app
+ENV PYTHONUNBUFFERED=1
+
+CMD ["python", "services/extraction/main.py"]

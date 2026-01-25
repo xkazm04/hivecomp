@@ -1,0 +1,2375 @@
+@import 'tailwindcss';
+
+/* Comqute - Decentralized AI Inference Network */
+@theme {
+  /* Primary colors - Cyan/Fuchsia cyberpunk palette */
+  --color-comqute-cyan: #22d3ee;
+  --color-comqute-cyan-dark: #0891b2;
+  --color-comqute-fuchsia: #e879f9;
+  --color-comqute-fuchsia-dark: #c026d3;
+
+  /* Background colors - Dark tech theme */
+  --color-comqute-dark: #0a0e1a;
+  --color-comqute-darker: #070b14;
+  --color-comqute-card: #1a1f2e;
+  --color-comqute-surface: #141824;
+  --color-comqute-border: #2a3142;
+
+  /* Text colors */
+  --color-comqute-text: #e5e7eb;
+  --color-comqute-muted: #9ca3af;
+
+  /* Legacy aliases for gradual migration */
+  --color-hive-yellow: #22d3ee;
+  --color-hive-amber: #0891b2;
+  --color-hive-honey: #e879f9;
+  --color-hive-dark: #0a0e1a;
+  --color-hive-darker: #070b14;
+  --color-hive-surface: #141824;
+  --color-hive-border: #2a3142;
+  --color-hive-green: #10b981;
+
+  /* Status colors */
+  --color-status-earning: #10b981;
+  --color-status-paused: #facc15;
+  --color-status-gaming: #a855f7;
+  --color-status-offline: #6b7280;
+  --color-status-error: #ef4444;
+
+  /* Font families */
+  --font-sans: 'Inter', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+
+  /* Custom animations */
+  --animate-pulse-slow: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+  --animate-spin-slow: spin 3s linear infinite;
+  --animate-glow: glow 2s ease-in-out infinite;
+  --animate-glow-cyan: glow-cyan 2s ease-in-out infinite;
+  --animate-glow-fuchsia: glow-fuchsia 2s ease-in-out infinite;
+}
+
+@keyframes glow {
+  0%,
+  100% {
+    box-shadow: 0 0 5px var(--color-comqute-cyan);
+  }
+  50% {
+    box-shadow: 0 0 20px var(--color-comqute-cyan);
+  }
+}
+
+@keyframes glow-cyan {
+  0%,
+  100% {
+    box-shadow: 0 0 5px rgba(34, 211, 238, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(34, 211, 238, 0.6);
+  }
+}
+
+@keyframes glow-fuchsia {
+  0%,
+  100% {
+    box-shadow: 0 0 5px rgba(232, 121, 249, 0.3);
+  }
+  50% {
+    box-shadow: 0 0 25px rgba(232, 121, 249, 0.6);
+  }
+}
+
+/* Subtle cyan glow for primary prominence cards */
+@keyframes glow-cyan-subtle {
+  0%,
+  100% {
+    box-shadow:
+      0 8px 30px -5px rgba(0, 0, 0, 0.5),
+      0 0 15px rgba(34, 211, 238, 0.1);
+  }
+  50% {
+    box-shadow:
+      0 8px 30px -5px rgba(0, 0, 0, 0.5),
+      0 0 25px rgba(34, 211, 238, 0.2);
+  }
+}
+
+@keyframes bounce-subtle {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes pulse-glow {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.5;
+  }
+}
+
+/* Breathing animation for idle state - 4-second sine-wave opacity pulse */
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
+@keyframes breathe-glow {
+  0%,
+  100% {
+    opacity: 0.7;
+    filter: drop-shadow(0 0 2px currentColor);
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 6px currentColor);
+  }
+}
+
+@keyframes scan-line {
+  0% {
+    transform: translateY(-100%);
+  }
+  100% {
+    transform: translateY(100%);
+  }
+}
+
+@keyframes skeleton-shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+/* ====================================
+   ACTIVITY GLOW ANIMATIONS
+   Worker state-driven glow effects
+   ==================================== */
+
+/* Idle state - subtle breathing glow (5px) with opacity pulse 0.7 to 1.0 */
+@keyframes activity-glow-idle {
+  0%,
+  100% {
+    box-shadow: 0 0 5px rgba(34, 211, 238, 0.2);
+    opacity: 0.7;
+  }
+  50% {
+    box-shadow: 0 0 8px rgba(34, 211, 238, 0.35);
+    opacity: 1;
+  }
+}
+
+/* Working state - animated pulsing glow (15px) */
+@keyframes activity-glow-working {
+  0%,
+  100% {
+    box-shadow:
+      0 0 10px rgba(34, 211, 238, 0.4),
+      0 0 20px rgba(34, 211, 238, 0.2);
+  }
+  50% {
+    box-shadow:
+      0 0 15px rgba(34, 211, 238, 0.6),
+      0 0 30px rgba(34, 211, 238, 0.3);
+  }
+}
+
+/* High-earning burst - fuchsia highlight flash */
+@keyframes activity-glow-earning-burst {
+  0% {
+    box-shadow:
+      0 0 15px rgba(34, 211, 238, 0.4),
+      0 0 30px rgba(34, 211, 238, 0.2);
+  }
+  15% {
+    box-shadow:
+      0 0 25px rgba(232, 121, 249, 0.8),
+      0 0 50px rgba(232, 121, 249, 0.4),
+      0 0 80px rgba(232, 121, 249, 0.2);
+  }
+  30% {
+    box-shadow:
+      0 0 20px rgba(232, 121, 249, 0.6),
+      0 0 40px rgba(232, 121, 249, 0.3);
+  }
+  50% {
+    box-shadow:
+      0 0 15px rgba(34, 211, 238, 0.5),
+      0 0 25px rgba(232, 121, 249, 0.3);
+  }
+  100% {
+    box-shadow:
+      0 0 15px rgba(34, 211, 238, 0.4),
+      0 0 30px rgba(34, 211, 238, 0.2);
+  }
+}
+
+/* Border glow variant for StatusHeader - breathing with opacity pulse */
+@keyframes activity-border-glow-idle {
+  0%,
+  100% {
+    border-color: rgba(34, 211, 238, 0.15);
+    opacity: 0.7;
+  }
+  50% {
+    border-color: rgba(34, 211, 238, 0.3);
+    opacity: 1;
+  }
+}
+
+@keyframes activity-border-glow-working {
+  0%,
+  100% {
+    border-color: rgba(34, 211, 238, 0.3);
+  }
+  50% {
+    border-color: rgba(34, 211, 238, 0.6);
+  }
+}
+
+@keyframes activity-border-glow-earning-burst {
+  0% {
+    border-color: rgba(34, 211, 238, 0.3);
+  }
+  15% {
+    border-color: rgba(232, 121, 249, 0.9);
+  }
+  30% {
+    border-color: rgba(232, 121, 249, 0.6);
+  }
+  50% {
+    border-color: rgba(34, 211, 238, 0.4);
+  }
+  100% {
+    border-color: rgba(34, 211, 238, 0.3);
+  }
+}
+
+/* Skeleton shimmer animation class */
+.animate-skeleton-shimmer {
+  background: linear-gradient(
+    90deg,
+    rgba(20, 24, 36, 0.6) 0%,
+    rgba(42, 49, 66, 0.8) 50%,
+    rgba(20, 24, 36, 0.6) 100%
+  );
+  background-size: 200% 100%;
+  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+}
+
+/* ====================================
+   GRID PATTERN BACKGROUND
+   Subtle cyberpunk tech grid effect
+   ==================================== */
+
+.grid-pattern-bg {
+  position: relative;
+}
+
+.grid-pattern-bg::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  /* 40px grid pattern with cyan accent at 0.5% opacity */
+  background-image:
+    repeating-linear-gradient(
+      0deg,
+      rgba(34, 211, 238, 0.005) 0px,
+      rgba(34, 211, 238, 0.005) 1px,
+      transparent 1px,
+      transparent 40px
+    ),
+    repeating-linear-gradient(
+      90deg,
+      rgba(34, 211, 238, 0.005) 0px,
+      rgba(34, 211, 238, 0.005) 1px,
+      transparent 1px,
+      transparent 40px
+    );
+  /* Radial mask to fade at edges */
+  mask-image: radial-gradient(ellipse 80% 80% at 50% 50%, black 0%, black 50%, transparent 100%);
+  -webkit-mask-image: radial-gradient(
+    ellipse 80% 80% at 50% 50%,
+    black 0%,
+    black 50%,
+    transparent 100%
+  );
+}
+
+/* Ensure content sits above grid pattern */
+.grid-pattern-bg > * {
+  position: relative;
+  z-index: 1;
+}
+
+/* Base styles */
+html {
+  font-family: var(--font-sans);
+  font-size: var(--font-size-base);
+  line-height: var(--line-height);
+}
+
+body {
+  background-color: var(--color-comqute-darker);
+  color: var(--color-comqute-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+  font-size: var(--font-size-base);
+  line-height: var(--line-height);
+}
+
+/* ====================================
+   DENSITY-AWARE UTILITY CLASSES
+   Use these for consistent spacing/sizing
+   ==================================== */
+
+/* Font size utilities using fluid typography */
+.text-fluid-xs {
+  font-size: var(--font-size-xs);
+}
+.text-fluid-sm {
+  font-size: var(--font-size-sm);
+}
+.text-fluid-base {
+  font-size: var(--font-size-base);
+}
+.text-fluid-lg {
+  font-size: var(--font-size-lg);
+}
+.text-fluid-xl {
+  font-size: var(--font-size-xl);
+}
+.text-fluid-2xl {
+  font-size: var(--font-size-2xl);
+}
+.text-fluid-3xl {
+  font-size: var(--font-size-3xl);
+}
+.text-fluid-4xl {
+  font-size: var(--font-size-4xl);
+}
+
+/* Spacing utilities using density variables */
+.gap-density-xs {
+  gap: var(--spacing-xs);
+}
+.gap-density-sm {
+  gap: var(--spacing-sm);
+}
+.gap-density-md {
+  gap: var(--spacing-md);
+}
+.gap-density-lg {
+  gap: var(--spacing-lg);
+}
+.gap-density-xl {
+  gap: var(--spacing-xl);
+}
+.gap-density-2xl {
+  gap: var(--spacing-2xl);
+}
+
+/* Padding utilities */
+.p-density-xs {
+  padding: var(--spacing-xs);
+}
+.p-density-sm {
+  padding: var(--spacing-sm);
+}
+.p-density-md {
+  padding: var(--spacing-md);
+}
+.p-density-lg {
+  padding: var(--spacing-lg);
+}
+.p-density-xl {
+  padding: var(--spacing-xl);
+}
+
+.px-density-xs {
+  padding-left: var(--spacing-xs);
+  padding-right: var(--spacing-xs);
+}
+.px-density-sm {
+  padding-left: var(--spacing-sm);
+  padding-right: var(--spacing-sm);
+}
+.px-density-md {
+  padding-left: var(--spacing-md);
+  padding-right: var(--spacing-md);
+}
+.px-density-lg {
+  padding-left: var(--spacing-lg);
+  padding-right: var(--spacing-lg);
+}
+
+.py-density-xs {
+  padding-top: var(--spacing-xs);
+  padding-bottom: var(--spacing-xs);
+}
+.py-density-sm {
+  padding-top: var(--spacing-sm);
+  padding-bottom: var(--spacing-sm);
+}
+.py-density-md {
+  padding-top: var(--spacing-md);
+  padding-bottom: var(--spacing-md);
+}
+.py-density-lg {
+  padding-top: var(--spacing-lg);
+  padding-bottom: var(--spacing-lg);
+}
+
+/* Margin utilities */
+.m-density-xs {
+  margin: var(--spacing-xs);
+}
+.m-density-sm {
+  margin: var(--spacing-sm);
+}
+.m-density-md {
+  margin: var(--spacing-md);
+}
+.m-density-lg {
+  margin: var(--spacing-lg);
+}
+.m-density-xl {
+  margin: var(--spacing-xl);
+}
+
+.mb-density-xs {
+  margin-bottom: var(--spacing-xs);
+}
+.mb-density-sm {
+  margin-bottom: var(--spacing-sm);
+}
+.mb-density-md {
+  margin-bottom: var(--spacing-md);
+}
+.mb-density-lg {
+  margin-bottom: var(--spacing-lg);
+}
+.mb-density-xl {
+  margin-bottom: var(--spacing-xl);
+}
+
+.mt-density-xs {
+  margin-top: var(--spacing-xs);
+}
+.mt-density-sm {
+  margin-top: var(--spacing-sm);
+}
+.mt-density-md {
+  margin-top: var(--spacing-md);
+}
+.mt-density-lg {
+  margin-top: var(--spacing-lg);
+}
+.mt-density-xl {
+  margin-top: var(--spacing-xl);
+}
+
+/* Border radius utilities */
+.rounded-density-sm {
+  border-radius: var(--radius-sm);
+}
+.rounded-density-md {
+  border-radius: var(--radius-md);
+}
+.rounded-density-lg {
+  border-radius: var(--radius-lg);
+}
+.rounded-density-xl {
+  border-radius: var(--radius-xl);
+}
+
+/* Component padding shortcuts */
+.card-padding {
+  padding: var(--card-padding);
+}
+.button-padding {
+  padding: var(--button-padding-y) var(--button-padding-x);
+}
+.input-padding {
+  padding: var(--input-padding-y) var(--input-padding-x);
+}
+
+/* Custom scrollbar - Webkit browsers (Chrome, Safari, Edge) */
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: var(--color-comqute-dark);
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--color-comqute-muted);
+  border-radius: 5px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #b0b8c4;
+}
+
+/* Custom scrollbar - Firefox */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-comqute-muted) var(--color-comqute-dark);
+}
+
+/* Custom scrollbar utility class for specific elements */
+.custom-scrollbar {
+  /* Webkit */
+  &::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: var(--color-comqute-dark);
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background: var(--color-comqute-muted);
+    border-radius: 5px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background: #b0b8c4;
+  }
+
+  /* Firefox */
+  scrollbar-width: thin;
+  scrollbar-color: var(--color-comqute-muted) var(--color-comqute-dark);
+}
+
+/* Thin scrollbar variant for compact panels (OnionLayout-inspired) */
+.scrollbar-thin {
+  scrollbar-width: thin;
+  scrollbar-color: rgb(75, 85, 99) transparent;
+
+  &::-webkit-scrollbar {
+    width: 6px;
+    height: 6px;
+  }
+
+  &::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  &::-webkit-scrollbar-thumb {
+    background-color: rgb(75, 85, 99);
+    border-radius: 3px;
+  }
+
+  &::-webkit-scrollbar-thumb:hover {
+    background-color: rgb(107, 114, 128);
+  }
+}
+
+/* ====================================
+   SECTION LABELS & STATUS INDICATORS
+   OnionLayout-inspired compact labels
+   ==================================== */
+
+/* Section label - ultra-small uppercase tracking */
+.section-label {
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+  color: rgb(107, 114, 128);
+  font-family: var(--font-mono);
+}
+
+/* Status glow dots */
+.status-glow-cyan {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: rgb(34, 211, 238);
+  box-shadow: 0 0 8px rgba(6, 182, 212, 0.6);
+}
+
+.status-glow-amber {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: rgb(245, 158, 11);
+  box-shadow: 0 0 8px rgba(245, 158, 11, 0.6);
+}
+
+.status-glow-green {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: rgb(34, 197, 94);
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
+}
+
+.status-glow-red {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: rgb(239, 68, 68);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.6);
+}
+
+.status-glow-purple {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background-color: rgb(168, 85, 247);
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.6);
+}
+
+/* Line clamp utilities for text truncation */
+.line-clamp-1 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+}
+
+.line-clamp-2 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.line-clamp-3 {
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+/* ====================================
+   GLASS MORPHISM BLUR HIERARCHY
+   Three-tier blur system for depth perception
+   ==================================== */
+
+/* Tier 1: Panels - 4px blur (base layer) */
+.glass-panel {
+  backdrop-filter: blur(var(--glass-blur-panel));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel));
+  background: rgba(26, 31, 46, var(--glass-bg-opacity-panel));
+  border: 1px solid var(--color-comqute-border);
+  position: relative;
+}
+
+.glass-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-frost-overlay-opacity)) 0%,
+    transparent 50%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.glass-panel:hover::before {
+  opacity: 1;
+}
+
+/* Tier 2: Tooltips - 8px blur (mid layer) */
+.glass-tooltip {
+  backdrop-filter: blur(var(--glass-blur-tooltip));
+  -webkit-backdrop-filter: blur(var(--glass-blur-tooltip));
+  background: rgba(26, 31, 46, var(--glass-bg-opacity-tooltip));
+  border: 1px solid rgba(42, 49, 66, 0.8);
+  box-shadow:
+    0 4px 12px rgba(0, 0, 0, 0.4),
+    0 0 0 1px rgba(255, 255, 255, var(--glass-frost-overlay-opacity));
+  position: relative;
+}
+
+.glass-tooltip::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-frost-overlay-opacity)) 0%,
+    transparent 50%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.glass-tooltip:hover::before {
+  opacity: 1;
+}
+
+/* Tier 3: Modals - 12px blur with darker backdrop (top layer) */
+.glass-modal {
+  backdrop-filter: blur(var(--glass-blur-modal));
+  -webkit-backdrop-filter: blur(var(--glass-blur-modal));
+  background: rgba(20, 24, 36, var(--glass-bg-opacity-modal));
+  border: 1px solid rgba(42, 49, 66, 0.9);
+  box-shadow:
+    0 25px 50px -12px rgba(0, 0, 0, 0.6),
+    0 0 0 1px rgba(255, 255, 255, var(--glass-frost-overlay-opacity)),
+    inset 0 1px 0 rgba(255, 255, 255, var(--glass-frost-overlay-opacity));
+  position: relative;
+}
+
+.glass-modal::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-frost-overlay-opacity)) 0%,
+    transparent 50%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.glass-modal:hover::before {
+  opacity: 1;
+}
+
+/* Modal backdrop - darker semi-transparent overlay */
+.glass-modal-backdrop {
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(var(--glass-blur-panel));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel));
+}
+
+/* Frosted glass overlay - enhances depth perception on hover */
+.glass-frost-overlay {
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-frost-overlay::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-frost-overlay-opacity)) 0%,
+    transparent 100%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.glass-frost-overlay:hover::after {
+  opacity: 1;
+}
+
+/* Glass card variants with blur hierarchy */
+.glass-card-panel {
+  backdrop-filter: blur(var(--glass-blur-panel));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel));
+  background: rgba(26, 31, 46, var(--glass-bg-opacity-panel));
+  border: 1px solid var(--color-comqute-border);
+  border-radius: 1rem;
+  padding: 1rem;
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.4),
+    0 2px 4px -1px rgba(0, 0, 0, 0.3);
+  position: relative;
+  overflow: hidden;
+}
+
+.glass-card-panel::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-frost-overlay-opacity)) 0%,
+    transparent 50%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.glass-card-panel:hover::before {
+  opacity: 1;
+}
+
+/* Component classes - Custom styles */
+.card {
+  background-color: var(--color-comqute-card);
+  border: 1px solid var(--color-comqute-border);
+  border-radius: 1rem;
+  padding: 1rem;
+  backdrop-filter: blur(var(--glass-blur-panel));
+  -webkit-backdrop-filter: blur(var(--glass-blur-panel));
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.4),
+    0 2px 4px -1px rgba(0, 0, 0, 0.3);
+  position: relative;
+  overflow: hidden;
+}
+
+.card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(
+    135deg,
+    rgba(255, 255, 255, var(--glass-frost-overlay-opacity)) 0%,
+    transparent 50%
+  );
+  pointer-events: none;
+  opacity: 0;
+  transition: opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.card:hover::before {
+  opacity: 1;
+}
+
+.card-glow {
+  background-color: var(--color-comqute-card);
+  border: 1px solid var(--color-comqute-border);
+  border-radius: 1rem;
+  padding: 1rem;
+  backdrop-filter: blur(4px);
+  box-shadow:
+    0 4px 6px -1px rgba(0, 0, 0, 0.4),
+    0 2px 4px -1px rgba(0, 0, 0, 0.3);
+  position: relative;
+  overflow: hidden;
+}
+
+.card-glow::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  background: linear-gradient(
+    135deg,
+    rgba(34, 211, 238, 0.2),
+    transparent 50%,
+    rgba(232, 121, 249, 0.2)
+  );
+  border-radius: inherit;
+  z-index: -1;
+  opacity: 0;
+  transition: opacity 0.3s ease;
+}
+
+.card-glow:hover::before {
+  opacity: 1;
+}
+
+.btn-primary {
+  background-color: var(--color-comqute-cyan);
+  color: var(--color-comqute-darker);
+  font-weight: 600;
+  padding: 0.75rem 1.5rem;
+  border-radius: 0.75rem;
+  transition: all 0.2s;
+}
+
+.btn-primary:hover {
+  background-color: var(--color-comqute-cyan-dark);
+}
+
+.btn-primary:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(34, 211, 238, 0.5);
+}
+
+.btn-secondary {
+  background-color: var(--color-comqute-surface);
+  border: 1px solid var(--color-comqute-border);
+  color: white;
+  font-weight: 500;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  transition: all 0.2s;
+}
+
+.btn-secondary:hover {
+  background-color: var(--color-comqute-card);
+  border-color: rgba(34, 211, 238, 0.3);
+}
+
+.btn-secondary:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--color-comqute-border);
+}
+
+.btn-fuchsia {
+  background-color: var(--color-comqute-fuchsia);
+  color: var(--color-comqute-darker);
+  font-weight: 600;
+  padding: 0.75rem 1.5rem;
+  border-radius: 0.75rem;
+  transition: all 0.2s;
+}
+
+.btn-fuchsia:hover {
+  background-color: var(--color-comqute-fuchsia-dark);
+}
+
+.btn-fuchsia:focus {
+  outline: none;
+  box-shadow: 0 0 0 2px rgba(232, 121, 249, 0.5);
+}
+
+.btn-ghost-cyan {
+  background-color: rgba(34, 211, 238, 0.05);
+  border: 1px solid rgba(34, 211, 238, 0.3);
+  color: var(--color-comqute-cyan);
+  font-weight: 500;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  transition: all 0.2s;
+}
+
+.btn-ghost-cyan:hover {
+  background-color: rgba(34, 211, 238, 0.1);
+  border-color: rgba(34, 211, 238, 0.5);
+}
+
+.btn-ghost-fuchsia {
+  background-color: rgba(232, 121, 249, 0.05);
+  border: 1px solid rgba(232, 121, 249, 0.3);
+  color: var(--color-comqute-fuchsia);
+  font-weight: 500;
+  padding: 0.5rem 1rem;
+  border-radius: 0.75rem;
+  transition: all 0.2s;
+}
+
+.btn-ghost-fuchsia:hover {
+  background-color: rgba(232, 121, 249, 0.1);
+  border-color: rgba(232, 121, 249, 0.5);
+}
+
+.status-dot {
+  width: 0.75rem;
+  height: 0.75rem;
+  border-radius: 9999px;
+}
+
+.status-dot-earning {
+  background-color: var(--color-status-earning);
+  animation: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+.status-dot-paused {
+  background-color: var(--color-status-paused);
+}
+
+.status-dot-gaming {
+  background-color: var(--color-status-gaming);
+  animation: pulse 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+}
+
+/* Holo card effect - uses modal tier blur for premium appearance */
+.holo-card {
+  position: relative;
+  border-radius: 1rem;
+  overflow: hidden;
+  background: linear-gradient(
+    135deg,
+    rgba(26, 31, 46, 0.9) 0%,
+    rgba(20, 24, 36, var(--glass-bg-opacity-modal)) 100%
+  );
+  backdrop-filter: blur(var(--glass-blur-modal));
+  -webkit-backdrop-filter: blur(var(--glass-blur-modal));
+  padding: 1.5rem;
+}
+
+.holo-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    135deg,
+    rgba(34, 211, 238, 0.3),
+    transparent 50%,
+    rgba(232, 121, 249, 0.3)
+  );
+  -webkit-mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  mask:
+    linear-gradient(#fff 0 0) content-box,
+    linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+}
+
+/* Custom utility classes */
+.text-gradient {
+  background: linear-gradient(to right, var(--color-comqute-cyan), var(--color-comqute-fuchsia));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.text-gradient-cyan {
+  background: linear-gradient(to right, var(--color-comqute-cyan), #67e8f9);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.text-gradient-fuchsia {
+  background: linear-gradient(to right, var(--color-comqute-fuchsia), #f9a8d4);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.glow-cyan {
+  box-shadow: 0 0 20px rgba(34, 211, 238, 0.3);
+}
+
+.glow-fuchsia {
+  box-shadow: 0 0 20px rgba(232, 121, 249, 0.3);
+}
+
+.border-glow-cyan {
+  box-shadow:
+    inset 0 0 20px rgba(34, 211, 238, 0.1),
+    0 0 20px rgba(34, 211, 238, 0.1);
+}
+
+.border-glow-fuchsia {
+  box-shadow:
+    inset 0 0 20px rgba(232, 121, 249, 0.1),
+    0 0 20px rgba(232, 121, 249, 0.1);
+}
+
+/* Animation utilities */
+.animate-glow-cyan {
+  animation: glow-cyan 2s ease-in-out infinite;
+}
+
+.animate-glow-fuchsia {
+  animation: glow-fuchsia 2s ease-in-out infinite;
+}
+
+.animate-glow-cyan-subtle {
+  animation: glow-cyan-subtle 3s ease-in-out infinite;
+}
+
+.animate-pulse-glow {
+  animation: pulse-glow 2s ease-in-out infinite;
+}
+
+/* Breathing animation utility classes */
+.animate-breathe {
+  animation: breathe 4s ease-in-out infinite;
+}
+
+.animate-breathe-glow {
+  animation: breathe-glow 4s ease-in-out infinite;
+}
+
+/* ====================================
+   ACTIVITY GLOW UTILITY CLASSES
+   Apply to StatusHeader and panels
+   ==================================== */
+
+/* Activity glow classes for different worker states */
+.activity-glow-idle {
+  animation: activity-glow-idle 4s ease-in-out infinite;
+  transition: animation 0.5s ease-out;
+}
+
+.activity-glow-working {
+  animation: activity-glow-working 1.5s ease-in-out infinite;
+  transition: animation 0.3s ease-out;
+}
+
+.activity-glow-earning-burst {
+  animation: activity-glow-earning-burst 1s ease-out forwards;
+}
+
+/* Border glow variants for StatusHeader */
+.activity-border-glow-idle {
+  animation: activity-border-glow-idle 4s ease-in-out infinite;
+}
+
+.activity-border-glow-working {
+  animation: activity-border-glow-working 1.5s ease-in-out infinite;
+}
+
+.activity-border-glow-earning-burst {
+  animation: activity-border-glow-earning-burst 1s ease-out forwards;
+}
+
+/* Panel glow wrapper - adds glow effect to container */
+.activity-panel-glow {
+  position: relative;
+}
+
+.activity-panel-glow::before {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: -1;
+  opacity: 0;
+  transition: opacity 0.3s ease-out;
+}
+
+.activity-panel-glow.glow-idle::before {
+  animation: activity-glow-idle 4s ease-in-out infinite;
+}
+
+.activity-panel-glow.glow-working::before {
+  opacity: 1;
+  animation: activity-glow-working 1.5s ease-in-out infinite;
+}
+
+.activity-panel-glow.glow-earning-burst::before {
+  opacity: 1;
+  animation: activity-glow-earning-burst 1s ease-out forwards;
+}
+
+/* Paused/Gaming/Offline states - no glow */
+.activity-glow-none {
+  box-shadow: none;
+  animation: none;
+}
+
+.activity-border-glow-none {
+  border-color: var(--color-comqute-border);
+  animation: none;
+}
+
+/* ====================================
+   MICRO-INTERACTIONS SYSTEM
+   Consistent hover, focus, and active states
+   ==================================== */
+
+/* Interaction timing variables */
+:root {
+  --interaction-fast: 150ms;
+  --interaction-normal: 200ms;
+  --interaction-slow: 300ms;
+  --easing-smooth: cubic-bezier(0.4, 0, 0.2, 1);
+  --easing-bounce: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --easing-spring: cubic-bezier(0.175, 0.885, 0.32, 1.275);
+
+  /* ====================================
+     GLASS MORPHISM BLUR HIERARCHY SYSTEM
+     Three-tier blur for depth perception
+     ==================================== */
+  --glass-blur-panel: 4px;
+  --glass-blur-tooltip: 8px;
+  --glass-blur-modal: 12px;
+  --glass-bg-opacity-panel: 0.85;
+  --glass-bg-opacity-tooltip: 0.9;
+  --glass-bg-opacity-modal: 0.95;
+  --glass-frost-overlay-opacity: 0.05;
+
+  /* ====================================
+     ACTIVITY GLOW SYSTEM
+     Dynamic glow effects based on worker state
+     ==================================== */
+
+  /* Activity glow intensity - controlled by JS based on worker state */
+  --activity-glow-intensity: 0;
+  --activity-glow-size: 5px;
+  --activity-glow-color: var(--color-comqute-cyan);
+  --activity-glow-opacity: 0.3;
+
+  /* High-earning burst state */
+  --earning-burst-active: 0;
+  --earning-burst-color: var(--color-comqute-fuchsia);
+
+  /* ====================================
+     DENSITY & TYPOGRAPHY SYSTEM
+     Responsive font scaling and spacing
+     ==================================== */
+
+  /* Base spacing unit - scales with density preference */
+  --density-spacing-unit: 6px;
+
+  /* Density-driven spacing scale */
+  --spacing-xs: calc(var(--density-spacing-unit) * 0.5);
+  --spacing-sm: var(--density-spacing-unit);
+  --spacing-md: calc(var(--density-spacing-unit) * 2);
+  --spacing-lg: calc(var(--density-spacing-unit) * 3);
+  --spacing-xl: calc(var(--density-spacing-unit) * 4);
+  --spacing-2xl: calc(var(--density-spacing-unit) * 6);
+  --spacing-3xl: calc(var(--density-spacing-unit) * 8);
+
+  /* Component-specific spacing */
+  --card-padding: var(--spacing-md);
+  --button-padding-x: var(--spacing-md);
+  --button-padding-y: var(--spacing-sm);
+  --input-padding-x: var(--spacing-md);
+  --input-padding-y: var(--spacing-sm);
+  --section-gap: var(--spacing-lg);
+  --component-gap: var(--spacing-md);
+
+  /* Fluid typography using clamp() - scales between screen sizes */
+  /* Format: clamp(min, preferred, max) */
+  --font-size-xs: clamp(10px, 1.5vw, 12px);
+  --font-size-sm: clamp(12px, 1.75vw, 14px);
+  --font-size-base: clamp(14px, 2vw, 16px);
+  --font-size-lg: clamp(16px, 2.25vw, 18px);
+  --font-size-xl: clamp(18px, 2.5vw, 20px);
+  --font-size-2xl: clamp(20px, 3vw, 24px);
+  --font-size-3xl: clamp(24px, 3.5vw, 30px);
+  --font-size-4xl: clamp(28px, 4vw, 36px);
+
+  /* Line heights for different density modes */
+  --line-height-tight: 1.25;
+  --line-height-normal: 1.5;
+  --line-height-relaxed: 1.75;
+
+  /* Current line height based on density */
+  --line-height: var(--line-height-normal);
+
+  /* Component heights */
+  --button-height-sm: calc(var(--density-spacing-unit) * 5);
+  --button-height-md: calc(var(--density-spacing-unit) * 6);
+  --button-height-lg: calc(var(--density-spacing-unit) * 8);
+
+  /* Border radius scale */
+  --radius-sm: calc(var(--density-spacing-unit) * 0.5);
+  --radius-md: var(--density-spacing-unit);
+  --radius-lg: calc(var(--density-spacing-unit) * 1.5);
+  --radius-xl: calc(var(--density-spacing-unit) * 2);
+}
+
+/* Compact density mode */
+.density-compact {
+  --density-spacing-unit: 4px;
+  --line-height: var(--line-height-tight);
+  --font-size-xs: clamp(9px, 1.25vw, 11px);
+  --font-size-sm: clamp(11px, 1.5vw, 13px);
+  --font-size-base: clamp(13px, 1.75vw, 15px);
+  --font-size-lg: clamp(15px, 2vw, 17px);
+  --font-size-xl: clamp(17px, 2.25vw, 19px);
+  --font-size-2xl: clamp(19px, 2.75vw, 23px);
+  --font-size-3xl: clamp(22px, 3.25vw, 28px);
+  --font-size-4xl: clamp(26px, 3.75vw, 34px);
+}
+
+/* Comfortable density mode (default) */
+.density-comfortable {
+  --density-spacing-unit: 6px;
+  --line-height: var(--line-height-normal);
+}
+
+/* Spacious density mode */
+.density-spacious {
+  --density-spacing-unit: 8px;
+  --line-height: var(--line-height-relaxed);
+  --font-size-xs: clamp(11px, 1.75vw, 13px);
+  --font-size-sm: clamp(13px, 2vw, 15px);
+  --font-size-base: clamp(15px, 2.25vw, 17px);
+  --font-size-lg: clamp(17px, 2.5vw, 19px);
+  --font-size-xl: clamp(19px, 2.75vw, 21px);
+  --font-size-2xl: clamp(21px, 3.25vw, 25px);
+  --font-size-3xl: clamp(26px, 3.75vw, 32px);
+  --font-size-4xl: clamp(30px, 4.25vw, 38px);
+}
+
+/* Base interactive element class */
+.interactive {
+  transition:
+    transform var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-normal) var(--easing-smooth),
+    background-color var(--interaction-normal) var(--easing-smooth),
+    border-color var(--interaction-normal) var(--easing-smooth),
+    opacity var(--interaction-normal) var(--easing-smooth);
+}
+
+.interactive:hover {
+  transform: scale(1.02);
+}
+
+.interactive:active {
+  transform: scale(0.98);
+}
+
+.interactive:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/* Button micro-interactions */
+.btn-interactive {
+  position: relative;
+  transition:
+    transform var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-normal) var(--easing-smooth),
+    background-color var(--interaction-normal) var(--easing-smooth),
+    border-color var(--interaction-normal) var(--easing-smooth);
+}
+
+.btn-interactive:hover:not(:disabled) {
+  transform: translateY(-1px) scale(1.02);
+}
+
+.btn-interactive:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn-interactive:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/* Primary button specific interactions */
+.btn-primary {
+  transition: all var(--interaction-normal) var(--easing-smooth);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background-color: var(--color-comqute-cyan-dark);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(34, 211, 238, 0.3);
+}
+
+.btn-primary:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+  box-shadow: 0 2px 4px rgba(34, 211, 238, 0.2);
+}
+
+.btn-primary:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px rgba(34, 211, 238, 0.5);
+}
+
+/* Secondary button specific interactions */
+.btn-secondary {
+  transition: all var(--interaction-normal) var(--easing-smooth);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background-color: var(--color-comqute-card);
+  border-color: rgba(34, 211, 238, 0.3);
+  transform: translateY(-1px);
+}
+
+.btn-secondary:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn-secondary:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-border);
+}
+
+/* Fuchsia button specific interactions */
+.btn-fuchsia {
+  transition: all var(--interaction-normal) var(--easing-smooth);
+}
+
+.btn-fuchsia:hover:not(:disabled) {
+  background-color: var(--color-comqute-fuchsia-dark);
+  transform: translateY(-1px);
+  box-shadow: 0 4px 12px rgba(232, 121, 249, 0.3);
+}
+
+.btn-fuchsia:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+  box-shadow: 0 2px 4px rgba(232, 121, 249, 0.2);
+}
+
+.btn-fuchsia:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px rgba(232, 121, 249, 0.5);
+}
+
+/* Ghost button interactions - cyan variant */
+.btn-ghost-cyan {
+  transition: all var(--interaction-normal) var(--easing-smooth);
+}
+
+.btn-ghost-cyan:hover:not(:disabled) {
+  background-color: rgba(34, 211, 238, 0.1);
+  border-color: rgba(34, 211, 238, 0.5);
+  transform: translateY(-1px);
+}
+
+.btn-ghost-cyan:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn-ghost-cyan:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px rgba(34, 211, 238, 0.3);
+}
+
+/* Ghost button interactions - fuchsia variant */
+.btn-ghost-fuchsia {
+  transition: all var(--interaction-normal) var(--easing-smooth);
+}
+
+.btn-ghost-fuchsia:hover:not(:disabled) {
+  background-color: rgba(232, 121, 249, 0.1);
+  border-color: rgba(232, 121, 249, 0.5);
+  transform: translateY(-1px);
+}
+
+.btn-ghost-fuchsia:active:not(:disabled) {
+  transform: translateY(0) scale(0.98);
+}
+
+.btn-ghost-fuchsia:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px rgba(232, 121, 249, 0.3);
+}
+
+/* Card micro-interactions */
+.card {
+  transition:
+    transform var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-slow) var(--easing-smooth),
+    border-color var(--interaction-normal) var(--easing-smooth);
+}
+
+.card-interactive {
+  cursor: pointer;
+  transition:
+    transform var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-slow) var(--easing-smooth),
+    border-color var(--interaction-normal) var(--easing-smooth);
+}
+
+.card-interactive:hover {
+  transform: translateY(-2px) scale(1.01);
+  box-shadow:
+    0 8px 25px -5px rgba(0, 0, 0, 0.5),
+    0 0 20px rgba(34, 211, 238, 0.1);
+  border-color: rgba(34, 211, 238, 0.3);
+}
+
+.card-interactive:active {
+  transform: translateY(0) scale(0.99);
+}
+
+.card-interactive:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/* Card glow effect - enhanced interactions */
+.card-glow {
+  transition:
+    transform var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-slow) var(--easing-smooth);
+}
+
+.card-glow:hover {
+  transform: translateY(-2px);
+  box-shadow:
+    0 8px 25px -5px rgba(0, 0, 0, 0.5),
+    0 0 30px rgba(34, 211, 238, 0.15);
+}
+
+/* List row interactions */
+.list-row-interactive {
+  transition:
+    background-color var(--interaction-fast) var(--easing-smooth),
+    transform var(--interaction-fast) var(--easing-smooth);
+}
+
+.list-row-interactive:hover {
+  background-color: rgba(34, 211, 238, 0.05);
+}
+
+.list-row-interactive:active {
+  transform: scale(0.995);
+}
+
+/* Nav item interactions */
+.nav-item-interactive {
+  transition:
+    background-color var(--interaction-normal) var(--easing-smooth),
+    color var(--interaction-normal) var(--easing-smooth),
+    transform var(--interaction-fast) var(--easing-smooth);
+}
+
+.nav-item-interactive:hover {
+  background-color: var(--color-comqute-surface);
+  transform: translateX(2px);
+}
+
+.nav-item-interactive:active {
+  transform: translateX(0) scale(0.98);
+}
+
+.nav-item-interactive:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-comqute-cyan);
+}
+
+/* Icon button interactions */
+.icon-btn-interactive {
+  transition:
+    background-color var(--interaction-fast) var(--easing-smooth),
+    color var(--interaction-fast) var(--easing-smooth),
+    transform var(--interaction-fast) var(--easing-smooth);
+}
+
+.icon-btn-interactive:hover {
+  background-color: var(--color-comqute-surface);
+  transform: scale(1.1);
+}
+
+.icon-btn-interactive:active {
+  transform: scale(0.95);
+}
+
+.icon-btn-interactive:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/* Link interactions */
+.link-interactive {
+  transition:
+    color var(--interaction-fast) var(--easing-smooth),
+    text-decoration-color var(--interaction-fast) var(--easing-smooth);
+  text-decoration: underline;
+  text-decoration-color: transparent;
+}
+
+.link-interactive:hover {
+  text-decoration-color: currentColor;
+}
+
+.link-interactive:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+  border-radius: 2px;
+}
+
+/* Badge/pill interactions */
+.badge-interactive {
+  transition:
+    transform var(--interaction-fast) var(--easing-smooth),
+    box-shadow var(--interaction-fast) var(--easing-smooth);
+}
+
+.badge-interactive:hover {
+  transform: scale(1.05);
+}
+
+/* Input field interactions */
+.input-interactive {
+  transition:
+    border-color var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-normal) var(--easing-smooth);
+}
+
+.input-interactive:hover:not(:focus):not(:disabled) {
+  border-color: rgba(34, 211, 238, 0.3);
+}
+
+.input-interactive:focus {
+  outline: none;
+  border-color: var(--color-comqute-cyan);
+  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.15);
+}
+
+/* Toggle/switch interactions */
+.toggle-interactive {
+  transition:
+    background-color var(--interaction-fast) var(--easing-smooth),
+    box-shadow var(--interaction-fast) var(--easing-smooth);
+}
+
+.toggle-interactive:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/* Hover lift effect (subtle elevation) */
+.hover-lift {
+  transition:
+    transform var(--interaction-normal) var(--easing-smooth),
+    box-shadow var(--interaction-normal) var(--easing-smooth);
+}
+
+.hover-lift:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+}
+
+/* Press effect */
+.press-effect:active {
+  transform: scale(0.98);
+}
+
+/* Ripple effect base (for JS-driven ripples) */
+.ripple-effect {
+  position: relative;
+  overflow: hidden;
+}
+
+.ripple-effect::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(
+    circle at var(--ripple-x, 50%) var(--ripple-y, 50%),
+    rgba(255, 255, 255, 0.3) 0%,
+    transparent 60%
+  );
+  opacity: 0;
+  transform: scale(0);
+  transition:
+    opacity 0.3s,
+    transform 0.3s;
+}
+
+.ripple-effect:active::after {
+  opacity: 1;
+  transform: scale(2);
+  transition:
+    opacity 0s,
+    transform 0s;
+}
+
+/* Focus ring utilities - WCAG AA compliant */
+.focus-ring-cyan:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+.focus-ring-fuchsia:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-fuchsia);
+}
+
+/* Skip focus ring utility (for when using custom focus styles) */
+.focus-ring-none:focus {
+  outline: none;
+  box-shadow: none;
+}
+
+/* ====================================
+   KEYBOARD NAVIGATION & FOCUS SYSTEM
+   Comprehensive keyboard accessibility
+   Uses focus-visible polyfill for Safari
+   ==================================== */
+
+/* ====================================
+   FOCUS-VISIBLE POLYFILL SUPPORT
+   The .js-focus-visible class is added to :root
+   when the polyfill is active
+   ==================================== */
+
+/*
+ * Remove default focus outline when using mouse/touch
+ * This prevents focus rings on click in Safari
+ */
+.js-focus-visible :focus:not(.focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+/*
+ * Show focus ring only for keyboard navigation
+ * .focus-visible class is added by the polyfill
+ */
+.js-focus-visible .focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/*
+ * Keyboard-active indicator on html element
+ * Added by FocusManager when Tab/Arrow keys are used
+ */
+html.using-keyboard :focus {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+html:not(.using-keyboard) :focus:not(:focus-visible) {
+  outline: none;
+  box-shadow: none;
+}
+
+/* ====================================
+   NATIVE FOCUS-VISIBLE SUPPORT
+   Fallback for browsers with native support
+   ==================================== */
+
+/* Visible focus indicator - primary cyan */
+.focus-visible-ring {
+  transition: box-shadow var(--interaction-normal) var(--easing-smooth);
+}
+
+.focus-visible-ring:focus {
+  outline: none;
+}
+
+.focus-visible-ring:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-cyan);
+}
+
+/* Focus indicator - fuchsia variant */
+.focus-visible-ring-fuchsia:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--color-comqute-darker),
+    0 0 0 4px var(--color-comqute-fuchsia);
+}
+
+/* Inset focus ring for list items */
+.focus-visible-ring-inset:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-comqute-cyan);
+}
+
+/* Skip link for keyboard users */
+.skip-link {
+  position: absolute;
+  top: -40px;
+  left: 0;
+  background: var(--color-comqute-cyan);
+  color: var(--color-comqute-darker);
+  padding: 8px 16px;
+  z-index: 100;
+  font-weight: 600;
+  border-radius: 0 0 8px 0;
+  transition: top 0.2s;
+}
+
+.skip-link:focus {
+  top: 0;
+}
+
+/* Keyboard navigation active state for lists */
+.keyboard-nav-active {
+  background-color: rgba(34, 211, 238, 0.1);
+  outline: none;
+  box-shadow: inset 0 0 0 2px var(--color-comqute-cyan);
+}
+
+/* Focus trap indicator for modals */
+.focus-trap-container:focus-visible {
+  outline: none;
+}
+
+/* ====================================
+   PANEL CONNECTION LINES
+   Visual connections between related panels
+   ==================================== */
+
+@keyframes panel-connection-draw {
+  0% {
+    stroke-dashoffset: 100;
+    opacity: 0;
+  }
+  50% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+@keyframes panel-connection-glow-pulse {
+  0%,
+  100% {
+    stroke-opacity: 0.15;
+  }
+  50% {
+    stroke-opacity: 0.25;
+  }
+}
+
+@keyframes panel-connection-label-fade {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* SVG container */
+.panel-connection-svg {
+  overflow: visible;
+}
+
+/* Connection line animation */
+.panel-connection-line {
+  stroke-dasharray: 8 4;
+  animation: panel-connection-draw 200ms ease-out forwards;
+}
+
+/* Glow effect animation */
+.panel-connection-glow {
+  animation: panel-connection-glow-pulse 2s ease-in-out infinite;
+}
+
+/* Label fade-in animation */
+.panel-connection-label {
+  animation: panel-connection-label-fade 200ms ease-out forwards;
+  animation-delay: 100ms;
+  opacity: 0;
+}
+
+/* Disable animations for users who prefer reduced motion */
+/* ====================================
+   SCROLL-LINKED REVEAL ANIMATIONS
+   Items fade in with y-translate on scroll
+   ==================================== */
+
+@keyframes scroll-reveal-in {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.scroll-reveal {
+  opacity: 0;
+  transform: translateY(20px);
+}
+
+.scroll-reveal.is-visible {
+  animation: scroll-reveal-in 300ms ease-out forwards;
+}
+
+/* Stagger delays for list items */
+.scroll-reveal[data-stagger-index='0'] {
+  animation-delay: 0ms;
+}
+.scroll-reveal[data-stagger-index='1'] {
+  animation-delay: 30ms;
+}
+.scroll-reveal[data-stagger-index='2'] {
+  animation-delay: 60ms;
+}
+.scroll-reveal[data-stagger-index='3'] {
+  animation-delay: 90ms;
+}
+.scroll-reveal[data-stagger-index='4'] {
+  animation-delay: 120ms;
+}
+.scroll-reveal[data-stagger-index='5'] {
+  animation-delay: 150ms;
+}
+.scroll-reveal[data-stagger-index='6'] {
+  animation-delay: 180ms;
+}
+.scroll-reveal[data-stagger-index='7'] {
+  animation-delay: 210ms;
+}
+.scroll-reveal[data-stagger-index='8'] {
+  animation-delay: 240ms;
+}
+.scroll-reveal[data-stagger-index='9'] {
+  animation-delay: 270ms;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .interactive,
+  .btn-interactive,
+  .btn-primary,
+  .btn-secondary,
+  .btn-fuchsia,
+  .btn-ghost-cyan,
+  .btn-ghost-fuchsia,
+  .card,
+  .card-interactive,
+  .card-glow,
+  .list-row-interactive,
+  .nav-item-interactive,
+  .icon-btn-interactive,
+  .link-interactive,
+  .badge-interactive,
+  .input-interactive,
+  .toggle-interactive,
+  .hover-lift,
+  .press-effect {
+    transition: none !important;
+    transform: none !important;
+  }
+
+  /* Disable panel connection animations */
+  .panel-connection-line,
+  .panel-connection-glow,
+  .panel-connection-label {
+    animation: none !important;
+    opacity: 1 !important;
+    stroke-dashoffset: 0 !important;
+  }
+
+  /* Disable scroll reveal animations */
+  .scroll-reveal {
+    opacity: 1 !important;
+    transform: none !important;
+    animation: none !important;
+  }
+
+  /* Disable breathing animations */
+  .animate-breathe,
+  .animate-breathe-glow {
+    animation: none !important;
+    opacity: 1 !important;
+    filter: none !important;
+  }
+
+  /* Disable activity glow animations */
+  .activity-glow-idle,
+  .activity-glow-working,
+  .activity-glow-earning-burst,
+  .activity-border-glow-idle,
+  .activity-border-glow-working,
+  .activity-border-glow-earning-burst {
+    animation: none !important;
+  }
+
+  /* Use static glow states for reduced motion */
+  .activity-glow-idle {
+    box-shadow: 0 0 5px rgba(34, 211, 238, 0.25);
+    opacity: 1;
+  }
+
+  .activity-glow-working {
+    box-shadow: 0 0 15px rgba(34, 211, 238, 0.4);
+    opacity: 1;
+  }
+
+  .activity-glow-earning-burst {
+    box-shadow: 0 0 20px rgba(232, 121, 249, 0.5);
+    opacity: 1;
+  }
+
+  .activity-border-glow-idle {
+    border-color: rgba(34, 211, 238, 0.2);
+    opacity: 1;
+  }
+
+  .activity-border-glow-working {
+    border-color: rgba(34, 211, 238, 0.4);
+    opacity: 1;
+  }
+
+  .activity-border-glow-earning-burst {
+    border-color: rgba(232, 121, 249, 0.6);
+    opacity: 1;
+  }
+
+  .activity-panel-glow.glow-idle::before,
+  .activity-panel-glow.glow-working::before,
+  .activity-panel-glow.glow-earning-burst::before {
+    animation: none !important;
+  }
+
+  /* Disable glass morphism hover transitions */
+  .glass-panel::before,
+  .glass-tooltip::before,
+  .glass-modal::before,
+  .glass-frost-overlay::after,
+  .glass-card-panel::before,
+  .card::before {
+    transition: none !important;
+  }
+}
+
+/* ====================================
+   HIGH CONTRAST MODE - prefers-contrast: more
+   Enhanced visibility for users with low vision
+   Increases border contrast, boosts text contrast,
+   and adds visible outlines to interactive elements
+   ==================================== */
+@media (prefers-contrast: more) {
+  :root {
+    /* Increased border contrast: #2a3142 -> #4a5162 */
+    --color-comqute-border: #4a5162;
+    --color-hive-border: #4a5162;
+
+    /* Boost muted text to standard text color for better readability */
+    --color-comqute-muted: var(--color-comqute-text);
+
+    /* Increase background contrast for better separation */
+    --color-comqute-surface: #1a1f2e;
+    --color-comqute-card: #222838;
+  }
+
+  /* Add visible outlines to all interactive elements */
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role='button'],
+  [role='link'],
+  [role='checkbox'],
+  [role='radio'],
+  [role='switch'],
+  [role='tab'],
+  [role='menuitem'],
+  [role='option'],
+  [tabindex]:not([tabindex='-1']) {
+    outline: 1px solid var(--color-comqute-border);
+    outline-offset: 1px;
+  }
+
+  /* Enhanced focus states with higher contrast */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role='button']:focus-visible,
+  [tabindex]:not([tabindex='-1']):focus-visible {
+    outline: 2px solid var(--color-comqute-cyan);
+    outline-offset: 2px;
+    box-shadow: 0 0 0 4px rgba(34, 211, 238, 0.4);
+  }
+
+  /* High contrast cards with stronger borders */
+  .card,
+  .glass-panel,
+  .glass-card-panel,
+  .holo-card {
+    border-width: 2px;
+    border-color: var(--color-comqute-border);
+  }
+
+  /* Ensure text has maximum contrast */
+  .text-comqute-muted,
+  .text-hive-muted,
+  [class*='text-gray'],
+  [class*='text-slate'] {
+    color: var(--color-comqute-text) !important;
+  }
+
+  /* Increase button contrast */
+  .btn-primary,
+  .btn-fuchsia {
+    font-weight: 700;
+  }
+
+  .btn-secondary,
+  .btn-ghost-cyan,
+  .btn-ghost-fuchsia {
+    border-width: 2px;
+  }
+
+  /* Status indicators with stronger borders */
+  .status-dot,
+  .status-dot-earning,
+  .status-dot-paused,
+  .status-dot-gaming {
+    outline: 2px solid currentColor;
+    outline-offset: 1px;
+  }
+
+  /* Input fields with enhanced borders */
+  input,
+  select,
+  textarea {
+    border-width: 2px;
+    border-color: var(--color-comqute-border);
+  }
+
+  input:hover,
+  select:hover,
+  textarea:hover {
+    border-color: var(--color-comqute-cyan);
+  }
+
+  /* Progress bars and gauges with visible borders */
+  [role='progressbar'],
+  .progress-bar,
+  .circular-gauge {
+    outline: 1px solid var(--color-comqute-border);
+  }
+
+  /* Scrollbar with higher contrast */
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-comqute-text);
+    border: 1px solid var(--color-comqute-border);
+  }
+
+  /* Ensure links are clearly visible */
+  a:not([class*='btn']) {
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+
+  /* Modal overlays with stronger backdrop */
+  .glass-modal-backdrop {
+    background: rgba(0, 0, 0, 0.8);
+  }
+
+  /* Disable subtle opacity effects that reduce contrast */
+  .glass-panel::before,
+  .glass-tooltip::before,
+  .glass-modal::before,
+  .glass-frost-overlay::after,
+  .glass-card-panel::before,
+  .card::before {
+    display: none;
+  }
+}
+
+/* ====================================
+   LOW CONTRAST MODE - prefers-contrast: less
+   Reduced visual complexity for users who need it
+   Softer colors, reduced borders, simplified visuals
+   ==================================== */
+@media (prefers-contrast: less) {
+  :root {
+    /* Softer border color for reduced visual noise */
+    --color-comqute-border: #1e2330;
+    --color-hive-border: #1e2330;
+
+    /* Reduce text contrast for softer appearance */
+    --color-comqute-text: #c5c8cf;
+    --color-comqute-muted: #7a8290;
+
+    /* Softer background colors */
+    --color-comqute-dark: #0c1018;
+    --color-comqute-darker: #080c12;
+    --color-comqute-card: #14181f;
+    --color-comqute-surface: #101418;
+
+    /* Reduced accent color intensity */
+    --color-comqute-cyan: #1ab5cc;
+    --color-comqute-fuchsia: #d06be0;
+  }
+
+  /* Remove outlines from interactive elements */
+  button,
+  a,
+  input,
+  select,
+  textarea,
+  [role='button'],
+  [role='link'],
+  [tabindex]:not([tabindex='-1']) {
+    outline: none;
+  }
+
+  /* Softer focus states */
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [role='button']:focus-visible,
+  [tabindex]:not([tabindex='-1']):focus-visible {
+    outline: 1px solid rgba(34, 211, 238, 0.5);
+    outline-offset: 2px;
+    box-shadow: none;
+  }
+
+  /* Reduced border visibility on cards */
+  .card,
+  .glass-panel,
+  .glass-card-panel,
+  .holo-card {
+    border-color: rgba(30, 35, 48, 0.5);
+  }
+
+  /* Softer button styles */
+  .btn-primary {
+    background-color: var(--color-comqute-cyan);
+    box-shadow: none;
+  }
+
+  .btn-primary:hover:not(:disabled) {
+    box-shadow: none;
+  }
+
+  .btn-fuchsia {
+    background-color: var(--color-comqute-fuchsia);
+    box-shadow: none;
+  }
+
+  .btn-fuchsia:hover:not(:disabled) {
+    box-shadow: none;
+  }
+
+  /* Reduced glow effects */
+  .glow-cyan,
+  .glow-fuchsia,
+  .border-glow-cyan,
+  .border-glow-fuchsia {
+    box-shadow: none;
+  }
+
+  .animate-glow-cyan,
+  .animate-glow-fuchsia,
+  .animate-glow-cyan-subtle {
+    animation: none;
+  }
+
+  .animate-glow-cyan-subtle {
+    box-shadow:
+      0 8px 30px -5px rgba(0, 0, 0, 0.5),
+      0 0 20px rgba(34, 211, 238, 0.15);
+  }
+
+  .animate-glow-cyan,
+  .animate-glow-fuchsia {
+    box-shadow: none;
+  }
+
+  /* Simplified activity glow states */
+  .activity-glow-idle,
+  .activity-glow-working,
+  .activity-glow-earning-burst {
+    animation: none;
+    box-shadow: none;
+  }
+
+  .activity-border-glow-idle,
+  .activity-border-glow-working,
+  .activity-border-glow-earning-burst {
+    animation: none;
+    border-color: var(--color-comqute-border);
+  }
+
+  /* Reduce gradient complexity */
+  .text-gradient,
+  .text-gradient-cyan,
+  .text-gradient-fuchsia {
+    background: none;
+    -webkit-background-clip: unset;
+    background-clip: unset;
+    color: var(--color-comqute-cyan);
+  }
+
+  .text-gradient-fuchsia {
+    color: var(--color-comqute-fuchsia);
+  }
+
+  /* Simplified card glow effect */
+  .card-glow::before {
+    display: none;
+  }
+
+  /* Reduce glass morphism effects */
+  .glass-panel,
+  .glass-tooltip,
+  .glass-modal,
+  .glass-card-panel {
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+
+  /* Softer modal backdrop */
+  .glass-modal-backdrop {
+    background: rgba(0, 0, 0, 0.4);
+    backdrop-filter: blur(2px);
+    -webkit-backdrop-filter: blur(2px);
+  }
+
+  /* Disable frost overlay effects */
+  .glass-panel::before,
+  .glass-tooltip::before,
+  .glass-modal::before,
+  .glass-frost-overlay::after,
+  .glass-card-panel::before,
+  .card::before {
+    display: none;
+  }
+
+  /* Softer scrollbar */
+  ::-webkit-scrollbar-thumb {
+    background: var(--color-comqute-muted);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #9099a8;
+  }
+
+  /* Reduce status dot animation intensity */
+  .status-dot-earning,
+  .status-dot-gaming {
+    animation: none;
+  }
+
+  /* Simplified holo card effect */
+  .holo-card::before {
+    opacity: 0.3;
+  }
+}

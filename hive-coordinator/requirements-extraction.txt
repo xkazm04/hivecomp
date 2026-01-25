@@ -1,0 +1,25 @@
+# Base requirements (copy from requirements.txt)
+fastapi==0.109.0
+uvicorn[standard]==0.25.0
+pydantic==2.5.3
+pydantic-settings==2.1.0
+sqlalchemy[asyncio]==2.0.25
+asyncpg==0.29.0
+nats-py==2.6.0
+redis==5.0.1
+passlib[bcrypt]==1.7.4
+python-jose[cryptography]==3.3.0
+httpx==0.26.0
+numpy>=1.26.0
+
+# ML/AI Libraries for extraction (optional, falls back to mock)
+Pillow>=10.0.0
+# Note: insightface and transformers are large. The service will use
+# mock embeddings if they're not available, which is fine for development.
+# For production, uncomment:
+# opencv-python-headless>=4.8.0
+# insightface>=0.7.3
+# onnxruntime>=1.16.0
+# torch>=2.1.0
+# transformers>=4.36.0
+# scikit-learn>=1.3.0

@@ -1,0 +1,43 @@
+"""
+Developer-related Pydantic schemas.
+"""
+
+from datetime import datetime
+from typing import Optional
+from uuid import UUID
+
+from pydantic import BaseModel, EmailStr
+
+
+class DeveloperCreate(BaseModel):
+    """Schema for developer registration."""
+
+    email: EmailStr
+    name: Optional[str] = None
+
+
+class DeveloperResponse(BaseModel):
+    """Schema for developer profile response."""
+
+    id: UUID
+    email: str
+    name: Optional[str]
+    credits_balance: int
+    credits_reserved: int
+    is_active: bool
+    total_jobs: int
+    total_spent: int
+    created_at: datetime
+
+    class Config:
+        from_attributes = True
+
+
+class DeveloperBalance(BaseModel):
+    """Schema for developer balance response."""
+
+    credits_balance: int
+    credits_reserved: int
+    credits_available: int
+    total_spent: int
+    total_jobs: int
