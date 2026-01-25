@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use chrono::Local;
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
@@ -369,154 +368,6 @@ fn format_model_name(model_id: &str) -> String {
     }
 }
 
-// ============================================================================
-// Simulated Data (Fallback when API unavailable)
-// ============================================================================
-
-/// Simulate queue data (fallback when coordinator is unavailable)
-fn generate_simulated_queue_stats(worker_is_online: bool) -> QueueStats {
-    let now = Local::now();
-    let hour = now.hour();
-
-    // Simulate varying queue based on time of day
-    let base_queue = if (18..=23).contains(&hour) {
-        // Evening peak
-        35
-    } else if (9..=17).contains(&hour) {
-        // Daytime
-        20
-    } else {
-        // Off-peak
-        10
-    };
-
-    let active_workers = 12_u32;
-    let queue_depth = base_queue as f64 / active_workers as f64;
-
-    // Jobs per hour based on queue depth
-    let jobs_per_hour = if queue_depth > 3.0 {
-        4.5
-    } else if queue_depth > 1.5 {
-        3.0
-    } else {
-        1.5
-    };
-
-    let avg_wait = (base_queue as f64 / jobs_per_hour * 60.0 / active_workers as f64) as u32;
-
-    QueueStats {
-        total_queue_length: base_queue,
-        relevant_queue_length: (base_queue as f64 * 0.7) as u32, // 70% are for supported models
-        avg_wait_time_seconds: avg_wait.max(15),
-        jobs_per_hour,
-        queue_depth,
-        active_workers,
-        worker_queue_position: if worker_is_online { Some((active_workers / 3).max(1)) } else { None },
-        estimated_time_to_next_job: if worker_is_online {
-            Some(((avg_wait as f64 * 0.8) as u32).max(10))
-        } else {
-            None
-        },
-    }
-}
-
-/// Generate simulated model queue info
-fn generate_model_queue_info() -> Vec<ModelQueueInfo> {
-    vec![
-        ModelQueueInfo {
-            model_id: "stable-diffusion-xl".to_string(),
-            model_name: "Stable Diffusion XL".to_string(),
-            queue_length: 15,
-            avg_reward_cents: 8,
-            avg_wait_time_seconds: 45,
-            is_enabled: true,
-            worker_position: Some(3),
-        },
-        ModelQueueInfo {
-            model_id: "stable-diffusion-1.5".to_string(),
-            model_name: "Stable Diffusion 1.5".to_string(),
-            queue_length: 8,
-            avg_reward_cents: 4,
-            avg_wait_time_seconds: 25,
-            is_enabled: true,
-            worker_position: Some(2),
-        },
-        ModelQueueInfo {
-            model_id: "flux-schnell".to_string(),
-            model_name: "Flux Schnell".to_string(),
-            queue_length: 22,
-            avg_reward_cents: 6,
-            avg_wait_time_seconds: 55,
-            is_enabled: true,
-            worker_position: Some(5),
-        },
-        ModelQueueInfo {
-            model_id: "sdxl-turbo".to_string(),
-            model_name: "SDXL Turbo".to_string(),
-            queue_length: 5,
-            avg_reward_cents: 3,
-            avg_wait_time_seconds: 15,
-            is_enabled: false,
-            worker_position: None,
-        },
-    ]
-}
-
-/// Generate simulated visible jobs
-fn generate_visible_jobs() -> Vec<QueuedJob> {
-    let now = get_current_timestamp();
-
-    vec![
-        QueuedJob {
-            job_id: format!("job-{}", uuid::Uuid::new_v4().to_string()[..8].to_string()),
-            model_id: "stable-diffusion-xl".to_string(),
-            model_name: "Stable Diffusion XL".to_string(),
-            status: QueuedJobStatus::Waiting,
-            credit_reward: 9,
-            priority: JobPriority::High,
-            queue_position: Some(1),
-            received_at: now - 5000,
-            estimated_wait_seconds: Some(12),
-            developer_public_key: "dev_abc123...".to_string(),
-        },
-        QueuedJob {
-            job_id: format!("job-{}", uuid::Uuid::new_v4().to_string()[..8].to_string()),
-            model_id: "flux-schnell".to_string(),
-            model_name: "Flux Schnell".to_string(),
-            status: QueuedJobStatus::Waiting,
-            credit_reward: 7,
-            priority: JobPriority::Normal,
-            queue_position: Some(2),
-            received_at: now - 15000,
-            estimated_wait_seconds: Some(28),
-            developer_public_key: "dev_xyz789...".to_string(),
-        },
-        QueuedJob {
-            job_id: format!("job-{}", uuid::Uuid::new_v4().to_string()[..8].to_string()),
-            model_id: "stable-diffusion-1.5".to_string(),
-            model_name: "Stable Diffusion 1.5".to_string(),
-            status: QueuedJobStatus::Waiting,
-            credit_reward: 4,
-            priority: JobPriority::Low,
-            queue_position: Some(3),
-            received_at: now - 30000,
-            estimated_wait_seconds: Some(45),
-            developer_public_key: "dev_def456...".to_string(),
-        },
-        QueuedJob {
-            job_id: format!("job-{}", uuid::Uuid::new_v4().to_string()[..8].to_string()),
-            model_id: "stable-diffusion-xl".to_string(),
-            model_name: "Stable Diffusion XL".to_string(),
-            status: QueuedJobStatus::Waiting,
-            credit_reward: 12,
-            priority: JobPriority::Premium,
-            queue_position: Some(4),
-            received_at: now - 8000,
-            estimated_wait_seconds: Some(55),
-            developer_public_key: "dev_premium...".to_string(),
-        },
-    ]
-}
 
 // ============================================================================
 // Tauri Commands
@@ -530,35 +381,33 @@ pub async fn get_queue_stats(state: State<'_, AppState>) -> Result<QueueStats, S
     let worker_state = state.get_worker_state().await;
     let is_online = !worker_state.is_paused && !worker_state.is_gaming_mode;
 
-    // Try to fetch from coordinator API first
-    let stats = {
-        let network_client = state.network_client.lock().await;
-        let http = network_client.get_http_client();
-        let http_guard = http.lock().await;
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
 
-        if http_guard.has_auth_token() {
-            match http_guard.get_queue_stats().await {
-                Ok(api_stats) => {
-                    info!("Fetched queue stats from coordinator API");
-                    convert_api_queue_stats(&api_stats, is_online)
-                }
-                Err(e) => {
-                    warn!("Failed to fetch queue stats from API, using simulated data: {}", e);
-                    generate_simulated_queue_stats(is_online)
-                }
-            }
-        } else {
-            info!("No auth token, using simulated queue stats");
-            generate_simulated_queue_stats(is_online)
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_queue_stats().await {
+        Ok(api_stats) => {
+            info!("Fetched queue stats from coordinator API");
+            let stats = convert_api_queue_stats(&api_stats, is_online);
+
+            // Update cache
+            drop(http_guard);
+            drop(network_client);
+            let mut cache = state.job_queue_cache.write().await;
+            cache.queue_stats = Some(stats.clone());
+            cache.last_updated = Some(std::time::Instant::now());
+
+            Ok(stats)
         }
-    };
-
-    // Update cache
-    let mut cache = state.job_queue_cache.write().await;
-    cache.queue_stats = Some(stats.clone());
-    cache.last_updated = Some(std::time::Instant::now());
-
-    Ok(stats)
+        Err(e) => {
+            error!("Failed to fetch queue stats: {}", e);
+            Err(format!("Failed to fetch queue stats: {}", e))
+        }
+    }
 }
 
 /// Get queue breakdown by model
@@ -566,38 +415,36 @@ pub async fn get_queue_stats(state: State<'_, AppState>) -> Result<QueueStats, S
 pub async fn get_model_queues(state: State<'_, AppState>) -> Result<Vec<ModelQueueInfo>, String> {
     info!("Fetching model queue info");
 
-    // Try to fetch from coordinator API first
-    let model_queues = {
-        let network_client = state.network_client.lock().await;
-        let http = network_client.get_http_client();
-        let http_guard = http.lock().await;
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
 
-        if http_guard.has_auth_token() {
-            match http_guard.get_queue_stats().await {
-                Ok(api_stats) => {
-                    info!("Fetched model queues from coordinator API");
-                    api_stats
-                        .models
-                        .iter()
-                        .map(convert_api_model_queue)
-                        .collect()
-                }
-                Err(e) => {
-                    warn!("Failed to fetch model queues from API, using simulated data: {}", e);
-                    generate_model_queue_info()
-                }
-            }
-        } else {
-            info!("No auth token, using simulated model queues");
-            generate_model_queue_info()
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_queue_stats().await {
+        Ok(api_stats) => {
+            info!("Fetched model queues from coordinator API");
+            let model_queues: Vec<ModelQueueInfo> = api_stats
+                .models
+                .iter()
+                .map(convert_api_model_queue)
+                .collect();
+
+            // Update cache
+            drop(http_guard);
+            drop(network_client);
+            let mut cache = state.job_queue_cache.write().await;
+            cache.model_queues = model_queues.clone();
+
+            Ok(model_queues)
         }
-    };
-
-    // Update cache
-    let mut cache = state.job_queue_cache.write().await;
-    cache.model_queues = model_queues.clone();
-
-    Ok(model_queues)
+        Err(e) => {
+            error!("Failed to fetch model queues: {}", e);
+            Err(format!("Failed to fetch model queues: {}", e))
+        }
+    }
 }
 
 /// Get visible jobs in the queue
@@ -605,39 +452,37 @@ pub async fn get_model_queues(state: State<'_, AppState>) -> Result<Vec<ModelQue
 pub async fn get_visible_jobs(state: State<'_, AppState>) -> Result<Vec<QueuedJob>, String> {
     info!("Fetching visible jobs");
 
-    // Try to fetch from coordinator API first
-    let visible_jobs = {
-        let network_client = state.network_client.lock().await;
-        let http = network_client.get_http_client();
-        let http_guard = http.lock().await;
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
 
-        if http_guard.has_auth_token() {
-            match http_guard.get_available_jobs(Some(20), None).await {
-                Ok(api_jobs) => {
-                    info!("Fetched {} available jobs from coordinator API", api_jobs.jobs.len());
-                    api_jobs
-                        .jobs
-                        .iter()
-                        .enumerate()
-                        .map(|(i, job)| convert_api_available_job(job, (i + 1) as u32))
-                        .collect()
-                }
-                Err(e) => {
-                    warn!("Failed to fetch available jobs from API, using simulated data: {}", e);
-                    generate_visible_jobs()
-                }
-            }
-        } else {
-            info!("No auth token, using simulated visible jobs");
-            generate_visible_jobs()
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_available_jobs(Some(20), None).await {
+        Ok(api_jobs) => {
+            info!("Fetched {} available jobs from coordinator API", api_jobs.jobs.len());
+            let visible_jobs: Vec<QueuedJob> = api_jobs
+                .jobs
+                .iter()
+                .enumerate()
+                .map(|(i, job)| convert_api_available_job(job, (i + 1) as u32))
+                .collect();
+
+            // Update cache
+            drop(http_guard);
+            drop(network_client);
+            let mut cache = state.job_queue_cache.write().await;
+            cache.visible_jobs = visible_jobs.clone();
+
+            Ok(visible_jobs)
         }
-    };
-
-    // Update cache
-    let mut cache = state.job_queue_cache.write().await;
-    cache.visible_jobs = visible_jobs.clone();
-
-    Ok(visible_jobs)
+        Err(e) => {
+            error!("Failed to fetch available jobs: {}", e);
+            Err(format!("Failed to fetch available jobs: {}", e))
+        }
+    }
 }
 
 /// Get worker priority settings
@@ -650,22 +495,10 @@ pub async fn get_priority_settings(state: State<'_, AppState>) -> Result<WorkerP
     if let Some(ref settings) = cache.priority_settings {
         Ok(settings.clone())
     } else {
-        // Return default settings with model preferences
-        let model_queues = generate_model_queue_info();
-        let model_preferences: Vec<ModelPreference> = model_queues
-            .iter()
-            .map(|m| ModelPreference {
-                model_id: m.model_id.clone(),
-                model_name: m.model_name.clone(),
-                enabled: m.is_enabled,
-                priority_weight: if m.avg_reward_cents > 6 { 2 } else { 1 },
-                min_reward: None,
-            })
-            .collect();
-
+        // Return default settings (model preferences will be populated when user configures them)
         let settings = WorkerPrioritySettings {
             pricing_floor: PricingFloor::default(),
-            model_preferences,
+            model_preferences: Vec::new(),
             work_mode: WorkModeConfig::default(),
             last_updated_at: get_current_timestamp(),
         };
@@ -997,8 +830,6 @@ pub async fn get_job_details(
     // For now, return error if not in cache since we don't have a dedicated job details endpoint for workers
     Err(format!("Job {} not found in cache", job_id))
 }
-
-use chrono::Timelike;
 
 // ============================================================================
 // Worker Job History Types (for frontend consumption)

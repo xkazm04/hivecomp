@@ -4,9 +4,136 @@ use crate::models::{
     PoolConfig, PoolInvitation, PoolJoinRequest, PoolListing, PoolMember, PoolRole, PoolStats,
     PoolStatus, PoolVisibility, StatsPeriod, UpdatePoolRequest,
 };
+use crate::network::messages::{
+    PoolResponse, PoolMemberResponse, PoolCreateRequest as ApiPoolCreateRequest,
+    JoinPoolRequest as ApiJoinPoolRequest,
+};
 use crate::state::AppState;
 use tauri::State;
-use tracing::instrument;
+use tracing::{info, warn, error, instrument};
+
+// =============================================================================
+// API Response Converters
+// =============================================================================
+
+/// Convert API pool response to local PoolListing type
+fn convert_pool_response_to_listing(p: &PoolResponse) -> PoolListing {
+    PoolListing {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        description: p.description.clone(),
+        avatar_url: p.avatar_url.clone(),
+        member_count: p.member_count as u32,
+        online_member_count: 0, // Not provided by API
+        reputation_score: p.reputation_score as f64,
+        total_jobs: p.total_jobs as u64,
+        is_verified: p.is_verified,
+        tags: p.tags.clone(),
+        pool_fee_percent: p.config.get("pool_fee_percent")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(5.0),
+        require_approval: p.config.get("require_approval")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        min_reputation_to_join: p.config.get("min_reputation_to_join")
+            .and_then(|v| v.as_f64())
+            .unwrap_or(0.0),
+    }
+}
+
+/// Convert API pool response to local Pool type
+fn convert_pool_response_to_pool(p: &PoolResponse) -> Pool {
+    let now = chrono::Utc::now().timestamp_millis();
+    Pool {
+        id: p.id.clone(),
+        name: p.name.clone(),
+        description: p.description.clone(),
+        avatar_url: p.avatar_url.clone(),
+        status: match p.status.as_str() {
+            "active" => PoolStatus::Active,
+            "paused" => PoolStatus::Paused,
+            "archived" => PoolStatus::Archived,
+            _ => PoolStatus::Active,
+        },
+        visibility: match p.visibility.as_str() {
+            "public" => PoolVisibility::Public,
+            "private" => PoolVisibility::Private,
+            "hidden" => PoolVisibility::Hidden,
+            _ => PoolVisibility::Public,
+        },
+        config: PoolConfig {
+            min_reputation_to_join: p.config.get("min_reputation_to_join")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(0.0),
+            max_members: p.config.get("max_members")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32,
+            earnings_distribution: crate::models::EarningsDistribution::default(),
+            pool_fee_percent: p.config.get("pool_fee_percent")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(5.0),
+            min_payout_credits: p.config.get("min_payout_credits")
+                .and_then(|v| v.as_f64())
+                .unwrap_or(10.0),
+            require_approval: p.config.get("require_approval")
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false),
+            allowed_gpu_types: Vec::new(),
+            min_vram_gb: p.config.get("min_vram_gb")
+                .and_then(|v| v.as_u64())
+                .unwrap_or(0) as u32,
+            required_models: Vec::new(),
+        },
+        owner_id: p.owner_id.clone().unwrap_or_default(),
+        created_at: chrono::DateTime::parse_from_rfc3339(&p.created_at)
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(now),
+        updated_at: chrono::DateTime::parse_from_rfc3339(&p.updated_at)
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(now),
+        total_jobs: p.total_jobs as u64,
+        total_credits: p.total_credits as f64,
+        reputation_score: p.reputation_score as f64,
+        member_count: p.member_count as u32,
+        online_member_count: 0, // Not provided by API
+        tags: p.tags.clone(),
+        is_verified: p.is_verified,
+    }
+}
+
+/// Convert API pool member response to local PoolMember type
+fn convert_pool_member_response(m: &PoolMemberResponse, pool_id: &str) -> PoolMember {
+    let now = chrono::Utc::now().timestamp_millis();
+    PoolMember {
+        worker_id: m.worker_id.clone(),
+        pool_id: pool_id.to_string(),
+        display_name: m.display_name.clone(),
+        role: match m.role.as_str() {
+            "owner" => PoolRole::Owner,
+            "admin" => PoolRole::Admin,
+            _ => PoolRole::Member,
+        },
+        joined_at: chrono::DateTime::parse_from_rfc3339(&m.joined_at)
+            .map(|dt| dt.timestamp_millis())
+            .unwrap_or(now),
+        last_active_at: now, // API doesn't provide this, use current time
+        is_online: false, // API doesn't provide this currently
+        contribution: MemberContribution {
+            total_compute_seconds: 0,
+            total_jobs: m.total_jobs as u64,
+            successful_jobs: m.successful_jobs as u64,
+            failed_jobs: (m.total_jobs - m.successful_jobs).max(0) as u64,
+            total_credits_earned: m.total_credits_earned as f64,
+            pending_credits: 0.0,
+            uptime_percent: 0.0,
+            avg_response_ms: 0,
+            jobs_today: 0,
+            compute_today_seconds: 0,
+        },
+        gpu_info: None,
+        reputation_score: 80.0, // Default, API doesn't provide per-member reputation
+    }
+}
 
 // =============================================================================
 // Pool CRUD Commands
@@ -14,89 +141,84 @@ use tracing::instrument;
 
 /// Get all public pools for browsing
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn get_pool_listings(
     search: Option<String>,
     tags: Option<Vec<String>>,
     sort_by: Option<String>,
     limit: Option<u32>,
     offset: Option<u32>,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<PoolListing>, String> {
-    // Mock implementation - in production, this would query the coordinator
-    let pools = generate_mock_pool_listings();
+    info!("Fetching pool listings from coordinator");
 
-    let mut filtered: Vec<PoolListing> = pools
-        .into_iter()
-        .filter(|p| {
-            if let Some(ref s) = search {
-                let s_lower = s.to_lowercase();
-                p.name.to_lowercase().contains(&s_lower)
-                    || p.description.to_lowercase().contains(&s_lower)
-            } else {
-                true
-            }
-        })
-        .filter(|p| {
-            if let Some(ref t) = tags {
-                t.iter().any(|tag| p.tags.contains(tag))
-            } else {
-                true
-            }
-        })
-        .collect();
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
 
-    // Sort
-    match sort_by.as_deref() {
-        Some("members") => filtered.sort_by(|a, b| b.member_count.cmp(&a.member_count)),
-        Some("reputation") => filtered
-            .sort_by(|a, b| b.reputation_score.partial_cmp(&a.reputation_score).unwrap()),
-        Some("jobs") => filtered.sort_by(|a, b| b.total_jobs.cmp(&a.total_jobs)),
-        _ => filtered.sort_by(|a, b| b.reputation_score.partial_cmp(&a.reputation_score).unwrap()),
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
     }
 
-    // Pagination
-    let offset = offset.unwrap_or(0) as usize;
-    let limit = limit.unwrap_or(20) as usize;
-    let result: Vec<PoolListing> = filtered.into_iter().skip(offset).take(limit).collect();
+    // Note: tags and sort_by are not currently supported by the coordinator API
+    let _ = tags;
+    let _ = sort_by;
 
-    Ok(result)
+    match http_guard.list_pools(
+        limit,
+        offset,
+        search.as_deref(),
+    ).await {
+        Ok(response) => {
+            info!("Fetched {} pools from coordinator", response.pools.len());
+            let listings: Vec<PoolListing> = response.pools
+                .iter()
+                .map(convert_pool_response_to_listing)
+                .collect();
+            Ok(listings)
+        }
+        Err(e) => {
+            error!("Failed to fetch pool listings: {}", e);
+            Err(format!("Failed to fetch pools: {}", e))
+        }
+    }
 }
 
 /// Get detailed pool information
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
-pub async fn get_pool(pool_id: String, _state: State<'_, AppState>) -> Result<Pool, String> {
-    // Mock implementation
-    let now = chrono::Utc::now().timestamp_millis();
-    Ok(Pool {
-        id: pool_id.clone(),
-        name: "GPU Miners United".to_string(),
-        description: "A collaborative pool for GPU workers. We specialize in fast image generation with a mix of high-end and mid-range GPUs. All skill levels welcome!".to_string(),
-        avatar_url: None,
-        status: PoolStatus::Active,
-        visibility: PoolVisibility::Public,
-        config: PoolConfig::default(),
-        owner_id: "owner-123".to_string(),
-        created_at: now - 30 * 24 * 60 * 60 * 1000, // 30 days ago
-        updated_at: now - 60 * 1000, // 1 minute ago
-        total_jobs: 15420,
-        total_credits: 4250.75,
-        reputation_score: 87.5,
-        member_count: 24,
-        online_member_count: 12,
-        tags: vec!["fast".to_string(), "reliable".to_string(), "sdxl".to_string()],
-        is_verified: true,
-    })
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+pub async fn get_pool(pool_id: String, state: State<'_, AppState>) -> Result<Pool, String> {
+    info!("Fetching pool details for: {}", pool_id);
+
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_pool(&pool_id).await {
+        Ok(response) => {
+            info!("Fetched pool: {} ({})", response.name, response.id);
+            Ok(convert_pool_response_to_pool(&response))
+        }
+        Err(e) => {
+            error!("Failed to fetch pool {}: {}", pool_id, e);
+            Err(format!("Failed to fetch pool: {}", e))
+        }
+    }
 }
 
 /// Create a new pool
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn create_pool(
     request: CreatePoolRequest,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Pool, String> {
+    info!("Creating new pool: {}", request.name);
+
     // Validate name
     if request.name.trim().is_empty() {
         return Err("Pool name cannot be empty".to_string());
@@ -105,35 +227,73 @@ pub async fn create_pool(
         return Err("Pool name must be 50 characters or less".to_string());
     }
 
-    // Create pool
-    let pool_id = uuid::Uuid::new_v4().to_string();
-    let owner_id = "current-worker-id".to_string(); // Would get from state
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
 
-    let mut pool = Pool::new(pool_id, request.name, request.description, owner_id);
-    pool.visibility = request.visibility;
-    pool.tags = request.tags;
-
-    if let Some(config) = request.config {
-        pool.config = config;
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
     }
 
-    Ok(pool)
+    // Build config JSON
+    let config = if let Some(ref cfg) = request.config {
+        serde_json::json!({
+            "pool_fee_percent": cfg.pool_fee_percent,
+            "require_approval": cfg.require_approval,
+            "min_reputation_to_join": cfg.min_reputation_to_join,
+            "max_members": cfg.max_members,
+            "min_payout_credits": cfg.min_payout_credits,
+            "min_vram_gb": cfg.min_vram_gb,
+        })
+    } else {
+        serde_json::json!({})
+    };
+
+    let api_request = ApiPoolCreateRequest {
+        name: request.name,
+        description: request.description,
+        visibility: match request.visibility {
+            PoolVisibility::Public => "public".to_string(),
+            PoolVisibility::Private => "private".to_string(),
+            PoolVisibility::Hidden => "hidden".to_string(),
+        },
+        tags: request.tags,
+        config,
+    };
+
+    match http_guard.create_pool(&api_request).await {
+        Ok(response) => {
+            info!("Created pool: {} ({})", response.name, response.id);
+            Ok(convert_pool_response_to_pool(&response))
+        }
+        Err(e) => {
+            error!("Failed to create pool: {}", e);
+            Err(format!("Failed to create pool: {}", e))
+        }
+    }
 }
 
 /// Update pool settings
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn update_pool(
     request: UpdatePoolRequest,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Pool, String> {
-    // Mock: Get existing pool and update
-    let mut pool = get_pool(request.pool_id, _state).await?;
+    info!("Updating pool: {}", request.pool_id);
 
-    if let Some(name) = request.name {
+    // Validate name if provided
+    if let Some(ref name) = request.name {
         if name.trim().is_empty() {
             return Err("Pool name cannot be empty".to_string());
         }
+    }
+
+    // For now, fetch the pool and update locally
+    // TODO: Add PATCH /v1/pools/{pool_id} endpoint to coordinator
+    let mut pool = get_pool(request.pool_id.clone(), state).await?;
+
+    if let Some(name) = request.name {
         pool.name = name;
     }
     if let Some(description) = request.description {
@@ -154,6 +314,7 @@ pub async fn update_pool(
 
     pool.updated_at = chrono::Utc::now().timestamp_millis();
 
+    warn!("Pool update not persisted to coordinator - PATCH endpoint not yet implemented");
     Ok(pool)
 }
 
@@ -161,8 +322,9 @@ pub async fn update_pool(
 #[tauri::command]
 #[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn delete_pool(pool_id: String, _state: State<'_, AppState>) -> Result<bool, String> {
-    // Mock: Would verify ownership and archive pool
-    tracing::info!(pool_id = %pool_id, "Pool deleted/archived");
+    // TODO: Add DELETE /v1/pools/{pool_id} endpoint to coordinator
+    warn!("Pool deletion not persisted to coordinator - DELETE endpoint not yet implemented");
+    info!(pool_id = %pool_id, "Pool deleted/archived (local only)");
     Ok(true)
 }
 
@@ -172,241 +334,165 @@ pub async fn delete_pool(pool_id: String, _state: State<'_, AppState>) -> Result
 
 /// Get user's pool memberships
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
-pub async fn get_my_pools(_state: State<'_, AppState>) -> Result<Vec<MyPoolMembership>, String> {
-    // Mock implementation
-    let now = chrono::Utc::now().timestamp_millis();
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+pub async fn get_my_pools(state: State<'_, AppState>) -> Result<Vec<MyPoolMembership>, String> {
+    info!("Fetching user's pool memberships");
 
-    Ok(vec![
-        MyPoolMembership {
-            pool: PoolListing {
-                id: "pool-1".to_string(),
-                name: "GPU Miners United".to_string(),
-                description: "A collaborative pool for GPU workers".to_string(),
-                avatar_url: None,
-                member_count: 24,
-                online_member_count: 12,
-                reputation_score: 87.5,
-                total_jobs: 15420,
-                is_verified: true,
-                tags: vec!["fast".to_string(), "sdxl".to_string()],
-                pool_fee_percent: 5.0,
-                require_approval: false,
-                min_reputation_to_join: 0.0,
-            },
-            role: PoolRole::Member,
-            joined_at: now - 15 * 24 * 60 * 60 * 1000,
-            contribution: MemberContribution {
-                total_compute_seconds: 86400,
-                total_jobs: 342,
-                successful_jobs: 338,
-                failed_jobs: 4,
-                total_credits_earned: 125.50,
-                pending_credits: 12.75,
-                uptime_percent: 85.5,
-                avg_response_ms: 150,
-                jobs_today: 12,
-                compute_today_seconds: 3600,
-            },
-            pending_earnings: 12.75,
-        },
-        MyPoolMembership {
-            pool: PoolListing {
-                id: "pool-2".to_string(),
-                name: "SDXL Specialists".to_string(),
-                description: "High-end GPUs for SDXL workloads".to_string(),
-                avatar_url: None,
-                member_count: 8,
-                online_member_count: 5,
-                reputation_score: 92.0,
-                total_jobs: 8750,
-                is_verified: true,
-                tags: vec!["sdxl".to_string(), "premium".to_string()],
-                pool_fee_percent: 3.0,
-                require_approval: true,
-                min_reputation_to_join: 75.0,
-            },
-            role: PoolRole::Admin,
-            joined_at: now - 45 * 24 * 60 * 60 * 1000,
-            contribution: MemberContribution {
-                total_compute_seconds: 259200,
-                total_jobs: 1024,
-                successful_jobs: 1020,
-                failed_jobs: 4,
-                total_credits_earned: 485.25,
-                pending_credits: 45.00,
-                uptime_percent: 92.0,
-                avg_response_ms: 120,
-                jobs_today: 28,
-                compute_today_seconds: 7200,
-            },
-            pending_earnings: 45.00,
-        },
-    ])
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_my_pools().await {
+        Ok(response) => {
+            info!("Fetched {} owned pools, {} member pools", response.owned.len(), response.member_of.len());
+            let now = chrono::Utc::now().timestamp_millis();
+
+            let mut memberships: Vec<MyPoolMembership> = Vec::new();
+
+            // Add owned pools
+            for pool in &response.owned {
+                memberships.push(MyPoolMembership {
+                    pool: convert_pool_response_to_listing(pool),
+                    role: PoolRole::Owner,
+                    joined_at: chrono::DateTime::parse_from_rfc3339(&pool.created_at)
+                        .map(|dt| dt.timestamp_millis())
+                        .unwrap_or(now),
+                    contribution: MemberContribution::default(),
+                    pending_earnings: 0.0, // TODO: Fetch from API when available
+                });
+            }
+
+            // Add member pools
+            for pool in &response.member_of {
+                memberships.push(MyPoolMembership {
+                    pool: convert_pool_response_to_listing(pool),
+                    role: PoolRole::Member, // Could be Admin, but API doesn't specify
+                    joined_at: now, // API doesn't provide join date for member pools
+                    contribution: MemberContribution::default(),
+                    pending_earnings: 0.0,
+                });
+            }
+
+            Ok(memberships)
+        }
+        Err(e) => {
+            error!("Failed to fetch my pools: {}", e);
+            Err(format!("Failed to fetch your pools: {}", e))
+        }
+    }
 }
 
 /// Get pool members
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn get_pool_members(
     pool_id: String,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<Vec<PoolMember>, String> {
-    // Mock implementation
-    let now = chrono::Utc::now().timestamp_millis();
+    info!("Fetching members for pool: {}", pool_id);
 
-    Ok(vec![
-        PoolMember {
-            worker_id: "worker-owner".to_string(),
-            pool_id: pool_id.clone(),
-            display_name: "PoolFounder".to_string(),
-            role: PoolRole::Owner,
-            joined_at: now - 30 * 24 * 60 * 60 * 1000,
-            last_active_at: now - 60 * 1000,
-            is_online: true,
-            contribution: MemberContribution {
-                total_compute_seconds: 432000,
-                total_jobs: 2150,
-                successful_jobs: 2140,
-                failed_jobs: 10,
-                total_credits_earned: 875.50,
-                pending_credits: 65.25,
-                uptime_percent: 95.0,
-                avg_response_ms: 100,
-                jobs_today: 45,
-                compute_today_seconds: 10800,
-            },
-            gpu_info: Some(MemberGpuInfo {
-                model: "RTX 4090".to_string(),
-                vendor: "NVIDIA".to_string(),
-                vram_gb: 24,
-                is_active: true,
-            }),
-            reputation_score: 94.5,
-        },
-        PoolMember {
-            worker_id: "worker-admin".to_string(),
-            pool_id: pool_id.clone(),
-            display_name: "AdminHelper".to_string(),
-            role: PoolRole::Admin,
-            joined_at: now - 25 * 24 * 60 * 60 * 1000,
-            last_active_at: now - 5 * 60 * 1000,
-            is_online: true,
-            contribution: MemberContribution {
-                total_compute_seconds: 345600,
-                total_jobs: 1720,
-                successful_jobs: 1710,
-                failed_jobs: 10,
-                total_credits_earned: 650.00,
-                pending_credits: 48.50,
-                uptime_percent: 88.0,
-                avg_response_ms: 130,
-                jobs_today: 32,
-                compute_today_seconds: 8400,
-            },
-            gpu_info: Some(MemberGpuInfo {
-                model: "RTX 4080".to_string(),
-                vendor: "NVIDIA".to_string(),
-                vram_gb: 16,
-                is_active: true,
-            }),
-            reputation_score: 89.0,
-        },
-        PoolMember {
-            worker_id: "worker-member1".to_string(),
-            pool_id: pool_id.clone(),
-            display_name: "GPUWarrior".to_string(),
-            role: PoolRole::Member,
-            joined_at: now - 20 * 24 * 60 * 60 * 1000,
-            last_active_at: now - 30 * 60 * 1000,
-            is_online: true,
-            contribution: MemberContribution {
-                total_compute_seconds: 172800,
-                total_jobs: 860,
-                successful_jobs: 855,
-                failed_jobs: 5,
-                total_credits_earned: 325.75,
-                pending_credits: 28.00,
-                uptime_percent: 75.0,
-                avg_response_ms: 180,
-                jobs_today: 18,
-                compute_today_seconds: 4500,
-            },
-            gpu_info: Some(MemberGpuInfo {
-                model: "RTX 3080".to_string(),
-                vendor: "NVIDIA".to_string(),
-                vram_gb: 10,
-                is_active: true,
-            }),
-            reputation_score: 82.5,
-        },
-        PoolMember {
-            worker_id: "worker-member2".to_string(),
-            pool_id,
-            display_name: "CryptoGamer".to_string(),
-            role: PoolRole::Member,
-            joined_at: now - 10 * 24 * 60 * 60 * 1000,
-            last_active_at: now - 2 * 60 * 60 * 1000,
-            is_online: false,
-            contribution: MemberContribution {
-                total_compute_seconds: 86400,
-                total_jobs: 430,
-                successful_jobs: 425,
-                failed_jobs: 5,
-                total_credits_earned: 165.50,
-                pending_credits: 15.25,
-                uptime_percent: 60.0,
-                avg_response_ms: 200,
-                jobs_today: 0,
-                compute_today_seconds: 0,
-            },
-            gpu_info: Some(MemberGpuInfo {
-                model: "RTX 3070".to_string(),
-                vendor: "NVIDIA".to_string(),
-                vram_gb: 8,
-                is_active: false,
-            }),
-            reputation_score: 78.0,
-        },
-    ])
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_pool_members(&pool_id).await {
+        Ok(members) => {
+            info!("Fetched {} members for pool {}", members.len(), pool_id);
+            let result: Vec<PoolMember> = members
+                .iter()
+                .map(|m| convert_pool_member_response(m, &pool_id))
+                .collect();
+            Ok(result)
+        }
+        Err(e) => {
+            error!("Failed to fetch pool members for {}: {}", pool_id, e);
+            Err(format!("Failed to fetch pool members: {}", e))
+        }
+    }
 }
 
 /// Join a pool
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn join_pool(
     pool_id: String,
     message: Option<String>,
-    _state: State<'_, AppState>,
+    state: State<'_, AppState>,
 ) -> Result<PoolJoinRequest, String> {
-    // Mock: Create join request
-    let now = chrono::Utc::now().timestamp_millis();
+    info!("Joining pool: {}", pool_id);
 
-    Ok(PoolJoinRequest {
-        id: uuid::Uuid::new_v4().to_string(),
-        pool_id,
-        worker_id: "current-worker".to_string(),
-        worker_display_name: "NewMember".to_string(),
-        message,
-        gpu_info: Some(MemberGpuInfo {
-            model: "RTX 3080".to_string(),
-            vendor: "NVIDIA".to_string(),
-            vram_gb: 10,
-            is_active: true,
-        }),
-        reputation_score: 75.0,
-        created_at: now,
-        status: crate::models::JoinRequestStatus::Pending,
-        response_message: None,
-    })
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    let request = ApiJoinPoolRequest { message: message.clone() };
+
+    match http_guard.join_pool(&pool_id, &request).await {
+        Ok(response) => {
+            info!("Join request created: {} for pool {}", response.id, pool_id);
+            let now = chrono::Utc::now().timestamp_millis();
+            Ok(PoolJoinRequest {
+                id: response.id,
+                pool_id: response.pool_id,
+                worker_id: response.worker_id.clone(),
+                worker_display_name: response.worker_id, // Use worker_id as display name
+                message,
+                gpu_info: None,
+                reputation_score: 75.0, // Default
+                created_at: chrono::DateTime::parse_from_rfc3339(&response.created_at)
+                    .map(|dt| dt.timestamp_millis())
+                    .unwrap_or(now),
+                status: match response.status.as_str() {
+                    "approved" => crate::models::JoinRequestStatus::Approved,
+                    "rejected" => crate::models::JoinRequestStatus::Rejected,
+                    _ => crate::models::JoinRequestStatus::Pending,
+                },
+                response_message: response.response_message,
+            })
+        }
+        Err(e) => {
+            error!("Failed to join pool {}: {}", pool_id, e);
+            Err(format!("Failed to join pool: {}", e))
+        }
+    }
 }
 
 /// Leave a pool
 #[tauri::command]
-#[instrument(skip(_state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
-pub async fn leave_pool(pool_id: String, _state: State<'_, AppState>) -> Result<bool, String> {
-    tracing::info!(pool_id = %pool_id, "Left pool");
-    Ok(true)
+#[instrument(skip(state), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+pub async fn leave_pool(pool_id: String, state: State<'_, AppState>) -> Result<bool, String> {
+    info!("Leaving pool: {}", pool_id);
+
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.leave_pool(&pool_id).await {
+        Ok(_) => {
+            info!("Successfully left pool: {}", pool_id);
+            Ok(true)
+        }
+        Err(e) => {
+            error!("Failed to leave pool {}: {}", pool_id, e);
+            Err(format!("Failed to leave pool: {}", e))
+        }
+    }
 }
 
 /// Remove a member from pool (admin action)
@@ -804,87 +890,5 @@ pub async fn get_member_pool_earnings(
     })
 }
 
-// =============================================================================
-// Helper Functions
-// =============================================================================
-
-/// Generate mock pool listings for development
-fn generate_mock_pool_listings() -> Vec<PoolListing> {
-    vec![
-        PoolListing {
-            id: "pool-1".to_string(),
-            name: "GPU Miners United".to_string(),
-            description: "A collaborative pool for GPU workers. We specialize in fast image generation with a mix of high-end and mid-range GPUs.".to_string(),
-            avatar_url: None,
-            member_count: 24,
-            online_member_count: 12,
-            reputation_score: 87.5,
-            total_jobs: 15420,
-            is_verified: true,
-            tags: vec!["fast".to_string(), "reliable".to_string(), "sdxl".to_string()],
-            pool_fee_percent: 5.0,
-            require_approval: false,
-            min_reputation_to_join: 0.0,
-        },
-        PoolListing {
-            id: "pool-2".to_string(),
-            name: "SDXL Specialists".to_string(),
-            description: "High-end GPUs for SDXL workloads. Premium quality, fast turnaround. 4080+ GPUs only.".to_string(),
-            avatar_url: None,
-            member_count: 8,
-            online_member_count: 5,
-            reputation_score: 92.0,
-            total_jobs: 8750,
-            is_verified: true,
-            tags: vec!["sdxl".to_string(), "premium".to_string(), "fast".to_string()],
-            pool_fee_percent: 3.0,
-            require_approval: true,
-            min_reputation_to_join: 75.0,
-        },
-        PoolListing {
-            id: "pool-3".to_string(),
-            name: "Budget Friendly Compute".to_string(),
-            description: "Affordable GPU pool for everyone. Low fees, welcoming community. Great for beginners!".to_string(),
-            avatar_url: None,
-            member_count: 45,
-            online_member_count: 28,
-            reputation_score: 78.5,
-            total_jobs: 32100,
-            is_verified: false,
-            tags: vec!["budget".to_string(), "beginner-friendly".to_string()],
-            pool_fee_percent: 2.0,
-            require_approval: false,
-            min_reputation_to_join: 0.0,
-        },
-        PoolListing {
-            id: "pool-4".to_string(),
-            name: "FLUX Masters".to_string(),
-            description: "Dedicated to FLUX model generation. 24GB+ VRAM required. Enterprise contracts welcome.".to_string(),
-            avatar_url: None,
-            member_count: 6,
-            online_member_count: 4,
-            reputation_score: 95.0,
-            total_jobs: 4200,
-            is_verified: true,
-            tags: vec!["flux".to_string(), "enterprise".to_string(), "premium".to_string()],
-            pool_fee_percent: 4.0,
-            require_approval: true,
-            min_reputation_to_join: 85.0,
-        },
-        PoolListing {
-            id: "pool-5".to_string(),
-            name: "24/7 Reliable Workers".to_string(),
-            description: "Always-on pool with guaranteed uptime. Perfect for consistent workloads and enterprise clients.".to_string(),
-            avatar_url: None,
-            member_count: 18,
-            online_member_count: 16,
-            reputation_score: 89.5,
-            total_jobs: 22500,
-            is_verified: true,
-            tags: vec!["reliable".to_string(), "uptime".to_string(), "enterprise".to_string()],
-            pool_fee_percent: 5.0,
-            require_approval: true,
-            min_reputation_to_join: 70.0,
-        },
-    ]
-}
+// Note: Pool stats, activity, and earnings history endpoints use mock data
+// until corresponding coordinator API endpoints are implemented.
