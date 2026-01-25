@@ -999,3 +999,172 @@ pub async fn get_job_details(
 }
 
 use chrono::Timelike;
+
+// ============================================================================
+// Worker Job History Types (for frontend consumption)
+// ============================================================================
+
+/// Job summary for history display
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerJobHistoryItem {
+    pub id: String,
+    pub model: String,
+    pub model_name: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub status: String,
+    pub estimated_credits: i32,
+    pub actual_credits: Option<i32>,
+    pub created_at: String,
+    pub assigned_at: Option<String>,
+    pub started_at: Option<String>,
+    pub completed_at: Option<String>,
+    pub generation_time_ms: Option<i32>,
+    pub error_message: Option<String>,
+}
+
+/// Worker job history response
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerJobHistoryResult {
+    pub jobs: Vec<WorkerJobHistoryItem>,
+    pub total: u32,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+/// Worker queue status response
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerQueueStatusResult {
+    pub active: Vec<WorkerJobHistoryItem>,
+    pub pending: Vec<WorkerJobHistoryItem>,
+    pub queue_size: u32,
+}
+
+// ============================================================================
+// Worker Job History Commands
+// ============================================================================
+
+/// Get worker's job history from the coordinator
+#[tauri::command]
+pub async fn get_worker_job_history(
+    state: State<'_, AppState>,
+    status: Option<String>,
+    limit: Option<u32>,
+    offset: Option<u32>,
+) -> Result<WorkerJobHistoryResult, String> {
+    info!(
+        "Fetching worker job history: status={:?}, limit={:?}, offset={:?}",
+        status, limit, offset
+    );
+
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard
+        .get_worker_job_history(status.as_deref(), limit, offset)
+        .await
+    {
+        Ok(response) => {
+            info!("Fetched {} jobs from history (total: {})", response.jobs.len(), response.total);
+            let jobs: Vec<WorkerJobHistoryItem> = response
+                .jobs
+                .into_iter()
+                .map(|j| WorkerJobHistoryItem {
+                    id: j.id,
+                    model: j.model.clone(),
+                    model_name: format_model_name(&j.model),
+                    width: j.width,
+                    height: j.height,
+                    steps: j.steps,
+                    status: j.status,
+                    estimated_credits: j.estimated_credits,
+                    actual_credits: j.actual_credits,
+                    created_at: j.created_at,
+                    assigned_at: j.assigned_at,
+                    started_at: j.started_at,
+                    completed_at: j.completed_at,
+                    generation_time_ms: j.generation_time_ms,
+                    error_message: j.error_message,
+                })
+                .collect();
+
+            Ok(WorkerJobHistoryResult {
+                jobs,
+                total: response.total,
+                limit: response.limit,
+                offset: response.offset,
+            })
+        }
+        Err(e) => {
+            error!("Failed to fetch worker job history: {}", e);
+            Err(format!("Failed to fetch job history: {}", e))
+        }
+    }
+}
+
+/// Get worker's current queue status (active + pending jobs)
+#[tauri::command]
+pub async fn get_worker_queue_status(
+    state: State<'_, AppState>,
+) -> Result<WorkerQueueStatusResult, String> {
+    info!("Fetching worker queue status");
+
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated. Please connect to the network first.".to_string());
+    }
+
+    match http_guard.get_worker_queue().await {
+        Ok(response) => {
+            info!(
+                "Worker queue: {} active, {} pending",
+                response.active.len(),
+                response.pending.len()
+            );
+
+            let convert_jobs = |jobs: Vec<crate::network::messages::WorkerJobSummary>| -> Vec<WorkerJobHistoryItem> {
+                jobs.into_iter()
+                    .map(|j| WorkerJobHistoryItem {
+                        id: j.id,
+                        model: j.model.clone(),
+                        model_name: format_model_name(&j.model),
+                        width: j.width,
+                        height: j.height,
+                        steps: j.steps,
+                        status: j.status,
+                        estimated_credits: j.estimated_credits,
+                        actual_credits: j.actual_credits,
+                        created_at: j.created_at,
+                        assigned_at: j.assigned_at,
+                        started_at: j.started_at,
+                        completed_at: j.completed_at,
+                        generation_time_ms: j.generation_time_ms,
+                        error_message: j.error_message,
+                    })
+                    .collect()
+            };
+
+            Ok(WorkerQueueStatusResult {
+                active: convert_jobs(response.active),
+                pending: convert_jobs(response.pending),
+                queue_size: response.queue_size,
+            })
+        }
+        Err(e) => {
+            error!("Failed to fetch worker queue status: {}", e);
+            Err(format!("Failed to fetch queue status: {}", e))
+        }
+    }
+}

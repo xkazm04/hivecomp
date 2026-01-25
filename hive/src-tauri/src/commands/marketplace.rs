@@ -1,5 +1,10 @@
+use serde::{Deserialize, Serialize};
+use specta::Type;
+use tauri::State;
 use tracing::instrument;
 
+use crate::network::messages::{DetailedMarketStats, PricingSuggestion};
+use crate::state::AppState;
 use crate::models::{
     AbTest, MarketplaceFilters, MarketplaceListResponse, MarketplaceModel, MarketplaceModelDownload,
     MarketplaceSortBy, ModelAnalytics, ModelCategory, ModelCreator, ModelPricing, ModelRating,
@@ -770,4 +775,114 @@ fn generate_mock_marketplace_models() -> Vec<MarketplaceModel> {
             auto_update_enabled: true,
         },
     ]
+}
+
+// =============================================================================
+// Worker Market Data Commands
+// =============================================================================
+
+/// Detailed market stats response for frontend
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct MarketStatsResult {
+    pub total_workers: u32,
+    pub online_workers: u32,
+    pub available_workers: u32,
+    pub average_price: f64,
+    pub average_reputation: f64,
+    pub demand_level: String,
+    pub jobs_completed_24h: u32,
+    pub total_earnings_24h: f64,
+    pub active_jobs: u32,
+    pub models_available: std::collections::HashMap<String, u32>,
+}
+
+/// Pricing suggestion result for frontend
+#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PricingSuggestionResult {
+    pub current_price: i32,
+    pub suggested_price: i32,
+    pub market_average: f64,
+    pub demand_level: String,
+    pub model: String,
+    pub reasoning: String,
+}
+
+/// Get detailed market statistics from the coordinator
+#[tauri::command]
+pub async fn get_detailed_market_stats(
+    state: State<'_, AppState>,
+) -> Result<MarketStatsResult, String> {
+    tracing::info!("Fetching detailed market stats");
+
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated".to_string());
+    }
+
+    match http_guard.get_detailed_market_stats().await {
+        Ok(stats) => {
+            tracing::info!("Fetched market stats: {} online workers, {} active jobs", stats.online_workers, stats.active_jobs);
+            Ok(MarketStatsResult {
+                total_workers: stats.total_workers,
+                online_workers: stats.online_workers,
+                available_workers: stats.available_workers,
+                average_price: stats.average_price,
+                average_reputation: stats.average_reputation,
+                demand_level: stats.demand_level,
+                jobs_completed_24h: stats.jobs_completed_24h,
+                total_earnings_24h: stats.total_earnings_24h,
+                active_jobs: stats.active_jobs,
+                models_available: stats.models_available,
+            })
+        }
+        Err(e) => {
+            tracing::error!("Failed to fetch market stats: {}", e);
+            Err(format!("Failed to fetch market stats: {}", e))
+        }
+    }
+}
+
+/// Get pricing suggestion for a specific model
+#[tauri::command]
+pub async fn get_pricing_suggestion(
+    model: String,
+    state: State<'_, AppState>,
+) -> Result<PricingSuggestionResult, String> {
+    tracing::info!("Fetching pricing suggestion for model: {}", model);
+
+    let network_client = state.network_client.lock().await;
+    let http = network_client.get_http_client();
+    let http_guard = http.lock().await;
+
+    if !http_guard.has_auth_token() {
+        return Err("Worker not authenticated".to_string());
+    }
+
+    match http_guard.get_pricing_suggestion(&model).await {
+        Ok(suggestion) => {
+            tracing::info!(
+                "Got pricing suggestion: current={}, suggested={}, demand={}",
+                suggestion.current_price,
+                suggestion.suggested_price,
+                suggestion.demand_level
+            );
+            Ok(PricingSuggestionResult {
+                current_price: suggestion.current_price,
+                suggested_price: suggestion.suggested_price,
+                market_average: suggestion.market_average,
+                demand_level: suggestion.demand_level,
+                model: suggestion.model,
+                reasoning: suggestion.reasoning,
+            })
+        }
+        Err(e) => {
+            tracing::error!("Failed to get pricing suggestion: {}", e);
+            Err(format!("Failed to get pricing suggestion: {}", e))
+        }
+    }
 }

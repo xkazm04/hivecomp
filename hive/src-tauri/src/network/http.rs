@@ -578,4 +578,107 @@ impl HttpClient {
     pub async fn get_queue_stats(&self) -> Result<QueueStatsResponse, HttpError> {
         self.get_json("/v1/workers/queue/stats").await
     }
+
+    /// Get worker's job history from the coordinator
+    pub async fn get_worker_job_history(
+        &self,
+        status: Option<&str>,
+        limit: Option<u32>,
+        offset: Option<u32>,
+    ) -> Result<WorkerJobHistoryResponse, HttpError> {
+        let mut url = "/v1/workers/me/jobs".to_string();
+        let mut query_parts = Vec::new();
+        if let Some(s) = status {
+            query_parts.push(format!("status={}", s));
+        }
+        if let Some(l) = limit {
+            query_parts.push(format!("limit={}", l));
+        }
+        if let Some(o) = offset {
+            query_parts.push(format!("offset={}", o));
+        }
+        if !query_parts.is_empty() {
+            url = format!("{}?{}", url, query_parts.join("&"));
+        }
+        self.get_json(&url).await
+    }
+
+    /// Get worker's current queue status (active and pending jobs)
+    pub async fn get_worker_queue(&self) -> Result<WorkerQueueResponse, HttpError> {
+        self.get_json("/v1/workers/me/queue").await
+    }
+
+    // === Marketplace API methods ===
+
+    /// Get detailed marketplace statistics
+    pub async fn get_detailed_market_stats(&self) -> Result<DetailedMarketStats, HttpError> {
+        self.get_json("/v1/marketplace/stats/detailed").await
+    }
+
+    /// Get pricing suggestion for a specific model
+    pub async fn get_pricing_suggestion(&self, model: &str) -> Result<PricingSuggestion, HttpError> {
+        let url = format!("/v1/marketplace/pricing/suggestion?model={}", model);
+        self.get_json(&url).await
+    }
+
+    // === Pool API methods ===
+
+    /// List public pools
+    pub async fn list_pools(
+        &self,
+        limit: Option<u32>,
+        offset: Option<u32>,
+        search: Option<&str>,
+    ) -> Result<PoolListResponse, HttpError> {
+        let mut url = "/v1/pools".to_string();
+        let mut query_parts = Vec::new();
+        if let Some(l) = limit {
+            query_parts.push(format!("limit={}", l));
+        }
+        if let Some(o) = offset {
+            query_parts.push(format!("offset={}", o));
+        }
+        if let Some(s) = search {
+            query_parts.push(format!("search={}", s));
+        }
+        if !query_parts.is_empty() {
+            url = format!("{}?{}", url, query_parts.join("&"));
+        }
+        self.get_json(&url).await
+    }
+
+    /// Get pool details
+    pub async fn get_pool(&self, pool_id: &str) -> Result<PoolResponse, HttpError> {
+        let url = format!("/v1/pools/{}", pool_id);
+        self.get_json(&url).await
+    }
+
+    /// Create a new pool
+    pub async fn create_pool(&self, request: &PoolCreateRequest) -> Result<PoolResponse, HttpError> {
+        self.post_json("/v1/pools", request).await
+    }
+
+    /// Join a pool
+    pub async fn join_pool(&self, pool_id: &str, request: &JoinPoolRequest) -> Result<JoinRequestResponse, HttpError> {
+        let url = format!("/v1/pools/{}/join", pool_id);
+        self.post_json(&url, request).await
+    }
+
+    /// Leave a pool
+    pub async fn leave_pool(&self, pool_id: &str) -> Result<serde_json::Value, HttpError> {
+        let url = format!("/v1/pools/{}/leave", pool_id);
+        self.delete(&url).await?;
+        Ok(serde_json::json!({"success": true}))
+    }
+
+    /// Get my pools
+    pub async fn get_my_pools(&self) -> Result<MyPoolsResponse, HttpError> {
+        self.get_json("/v1/pools/me/memberships").await
+    }
+
+    /// Get pool members
+    pub async fn get_pool_members(&self, pool_id: &str) -> Result<Vec<PoolMemberResponse>, HttpError> {
+        let url = format!("/v1/pools/{}/members", pool_id);
+        self.get_json(&url).await
+    }
 }

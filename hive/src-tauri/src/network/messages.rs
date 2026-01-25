@@ -506,3 +506,166 @@ pub struct QueueStatsResponse {
     pub workers_online: u32,
     pub workers_available: u32,
 }
+
+// === Worker Job History API types ===
+
+/// Job summary from worker job history endpoint
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct WorkerJobSummary {
+    pub id: String,
+    pub model: String,
+    pub width: u32,
+    pub height: u32,
+    pub steps: u32,
+    pub status: String,
+    pub estimated_credits: i32,
+    #[serde(default)]
+    pub actual_credits: Option<i32>,
+    pub created_at: String,
+    #[serde(default)]
+    pub assigned_at: Option<String>,
+    #[serde(default)]
+    pub started_at: Option<String>,
+    #[serde(default)]
+    pub completed_at: Option<String>,
+    #[serde(default)]
+    pub generation_time_ms: Option<i32>,
+    #[serde(default)]
+    pub error_message: Option<String>,
+}
+
+/// Response from GET /v1/workers/me/jobs
+#[derive(Debug, Clone, Deserialize)]
+pub struct WorkerJobHistoryResponse {
+    pub jobs: Vec<WorkerJobSummary>,
+    pub total: u32,
+    pub limit: u32,
+    pub offset: u32,
+}
+
+/// Response from GET /v1/workers/me/queue
+#[derive(Debug, Clone, Deserialize)]
+pub struct WorkerQueueResponse {
+    pub active: Vec<WorkerJobSummary>,
+    pub pending: Vec<WorkerJobSummary>,
+    pub queue_size: u32,
+}
+
+// === Market API types ===
+
+/// Response from GET /v1/marketplace/stats/detailed
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct DetailedMarketStats {
+    pub total_workers: u32,
+    pub online_workers: u32,
+    pub available_workers: u32,
+    pub average_price: f64,
+    pub average_reputation: f64,
+    pub demand_level: String,
+    pub jobs_completed_24h: u32,
+    pub total_earnings_24h: f64,
+    pub active_jobs: u32,
+    pub models_available: std::collections::HashMap<String, u32>,
+}
+
+/// Response from GET /v1/marketplace/pricing/suggestion
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PricingSuggestion {
+    pub current_price: i32,
+    pub suggested_price: i32,
+    pub market_average: f64,
+    pub demand_level: String,
+    pub model: String,
+    pub reasoning: String,
+}
+
+// === Pool API types ===
+
+/// Pool response from coordinator
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PoolResponse {
+    pub id: String,
+    pub name: String,
+    pub description: String,
+    pub avatar_url: Option<String>,
+    pub status: String,
+    pub visibility: String,
+    pub owner_id: Option<String>,
+    pub is_verified: bool,
+    pub tags: Vec<String>,
+    pub config: serde_json::Value,
+    pub total_jobs: i32,
+    pub total_credits: i32,
+    pub reputation_score: i32,
+    pub member_count: i32,
+    pub created_at: String,
+    pub updated_at: String,
+    #[serde(default)]
+    pub is_member: bool,
+    #[serde(default)]
+    pub member_role: Option<String>,
+}
+
+/// Pool list response
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PoolListResponse {
+    pub pools: Vec<PoolResponse>,
+    pub total: i32,
+    pub limit: i32,
+    pub offset: i32,
+}
+
+/// Pool member response
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct PoolMemberResponse {
+    pub id: String,
+    pub worker_id: String,
+    pub role: String,
+    pub display_name: String,
+    pub joined_at: String,
+    pub total_jobs: i32,
+    pub successful_jobs: i32,
+    pub total_credits_earned: i32,
+    #[serde(default)]
+    pub worker_name: Option<String>,
+    #[serde(default)]
+    pub worker_is_online: bool,
+}
+
+/// Join request response
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct JoinRequestResponse {
+    pub id: String,
+    pub pool_id: String,
+    pub worker_id: String,
+    pub message: Option<String>,
+    pub status: String,
+    pub response_message: Option<String>,
+    pub created_at: String,
+    pub responded_at: Option<String>,
+}
+
+/// My pools response
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct MyPoolsResponse {
+    pub owned: Vec<PoolResponse>,
+    pub member_of: Vec<PoolResponse>,
+    pub pending_requests: Vec<JoinRequestResponse>,
+}
+
+/// Create pool request
+#[derive(Debug, Clone, Serialize)]
+pub struct PoolCreateRequest {
+    pub name: String,
+    pub description: String,
+    pub visibility: String,
+    pub tags: Vec<String>,
+    pub config: serde_json::Value,
+}
+
+/// Join pool request
+#[derive(Debug, Clone, Serialize)]
+pub struct JoinPoolRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}

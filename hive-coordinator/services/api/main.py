@@ -18,7 +18,7 @@ from shared.database import init_db, close_db
 from shared.nats_client import init_nats, close_nats
 from shared.redis_client import init_redis, close_redis
 
-from services.api.routes import developers, workers, jobs, billing, marketplace, health, characters
+from services.api.routes import developers, workers, jobs, billing, marketplace, health, characters, pools
 
 # Configure logging
 logging.basicConfig(
@@ -108,6 +108,7 @@ app.include_router(jobs.router, prefix="/v1/jobs", tags=["Jobs"])
 app.include_router(billing.router, prefix="/v1/billing", tags=["Billing"])
 app.include_router(marketplace.router, prefix="/v1/marketplace", tags=["Marketplace"])
 app.include_router(characters.router, prefix="/v1/characters", tags=["Characters"])
+app.include_router(pools.router, prefix="/v1/pools", tags=["Pools"])
 
 
 def main():

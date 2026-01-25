@@ -12,7 +12,15 @@ from sqlalchemy import select, or_
 
 from shared.models import Worker, Job
 from shared.models.job import JobStatus
-from shared.schemas import WorkerRegister, WorkerResponse, WorkerEarnings, WorkerStatusUpdate
+from shared.schemas import (
+    WorkerRegister,
+    WorkerResponse,
+    WorkerEarnings,
+    WorkerStatusUpdate,
+    WorkerJobSummary,
+    WorkerJobHistoryResponse,
+    WorkerQueueResponse,
+)
 
 from services.api.dependencies import DbSession, CurrentWorker
 from services.api.security import generate_worker_token
@@ -161,6 +169,161 @@ async def get_worker_earnings(
         credits_withdrawn=worker.credits_withdrawn,
         total_jobs=total_jobs,
         avg_job_value=avg_job_value,
+    )
+
+
+@router.get("/me/jobs", response_model=WorkerJobHistoryResponse)
+async def get_worker_job_history(
+    worker: CurrentWorker,
+    db: DbSession,
+    status: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+):
+    """
+    Get job history for the current worker.
+
+    Returns all jobs that were assigned to this worker, with optional
+    status filtering. Results are ordered by creation time (newest first).
+    """
+    from sqlalchemy import func
+
+    # Build base query for worker's jobs
+    query = select(Job).where(Job.worker_id == worker.id)
+
+    # Filter by status if provided
+    if status:
+        try:
+            job_status = JobStatus(status)
+            query = query.where(Job.status == job_status)
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid status: {status}",
+            )
+
+    # Get total count
+    count_query = select(func.count()).select_from(query.subquery())
+    count_result = await db.execute(count_query)
+    total = count_result.scalar() or 0
+
+    # Order by creation time (newest first) and apply pagination
+    query = query.order_by(Job.created_at.desc()).offset(offset).limit(limit)
+
+    result = await db.execute(query)
+    jobs = result.scalars().all()
+
+    # Convert to response format
+    job_summaries = [
+        WorkerJobSummary(
+            id=job.id,
+            model=job.model,
+            width=job.width,
+            height=job.height,
+            steps=job.steps,
+            status=job.status.value,
+            estimated_credits=job.estimated_credits,
+            actual_credits=job.actual_credits,
+            created_at=job.created_at,
+            assigned_at=job.assigned_at,
+            started_at=job.started_at,
+            completed_at=job.completed_at,
+            generation_time_ms=job.generation_time_ms,
+            error_message=job.error_message,
+        )
+        for job in jobs
+    ]
+
+    logger.info(f"Worker {worker.id} fetched job history: {len(job_summaries)} jobs (total: {total})")
+
+    return WorkerJobHistoryResponse(
+        jobs=job_summaries,
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/me/queue", response_model=WorkerQueueResponse)
+async def get_worker_queue(
+    worker: CurrentWorker,
+    db: DbSession,
+):
+    """
+    Get the current worker's queue status.
+
+    Returns:
+    - active: Jobs currently being processed by this worker
+    - pending: Jobs assigned to this worker but not yet started
+    - queue_size: Total number of jobs in the worker's queue
+    """
+    # Get active jobs (processing)
+    active_query = select(Job).where(
+        Job.worker_id == worker.id,
+        Job.status == JobStatus.PROCESSING,
+    ).order_by(Job.started_at.desc())
+
+    active_result = await db.execute(active_query)
+    active_jobs = active_result.scalars().all()
+
+    # Get pending jobs (assigned or accepted but not started)
+    pending_query = select(Job).where(
+        Job.worker_id == worker.id,
+        Job.status.in_([JobStatus.ASSIGNED, JobStatus.ACCEPTED]),
+    ).order_by(Job.assigned_at.asc())
+
+    pending_result = await db.execute(pending_query)
+    pending_jobs = pending_result.scalars().all()
+
+    # Convert to response format
+    active_summaries = [
+        WorkerJobSummary(
+            id=job.id,
+            model=job.model,
+            width=job.width,
+            height=job.height,
+            steps=job.steps,
+            status=job.status.value,
+            estimated_credits=job.estimated_credits,
+            actual_credits=job.actual_credits,
+            created_at=job.created_at,
+            assigned_at=job.assigned_at,
+            started_at=job.started_at,
+            completed_at=job.completed_at,
+            generation_time_ms=job.generation_time_ms,
+            error_message=job.error_message,
+        )
+        for job in active_jobs
+    ]
+
+    pending_summaries = [
+        WorkerJobSummary(
+            id=job.id,
+            model=job.model,
+            width=job.width,
+            height=job.height,
+            steps=job.steps,
+            status=job.status.value,
+            estimated_credits=job.estimated_credits,
+            actual_credits=job.actual_credits,
+            created_at=job.created_at,
+            assigned_at=job.assigned_at,
+            started_at=job.started_at,
+            completed_at=job.completed_at,
+            generation_time_ms=job.generation_time_ms,
+            error_message=job.error_message,
+        )
+        for job in pending_jobs
+    ]
+
+    queue_size = len(active_summaries) + len(pending_summaries)
+
+    logger.info(f"Worker {worker.id} queue: {len(active_summaries)} active, {len(pending_summaries)} pending")
+
+    return WorkerQueueResponse(
+        active=active_summaries,
+        pending=pending_summaries,
+        queue_size=queue_size,
     )
 
 

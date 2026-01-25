@@ -12,6 +12,9 @@ from shared.schemas.worker import (
     WorkerResponse,
     WorkerEarnings,
     WorkerStatusUpdate,
+    WorkerJobSummary,
+    WorkerJobHistoryResponse,
+    WorkerQueueResponse,
 )
 from shared.schemas.job import (
     JobCreate,
@@ -76,6 +79,9 @@ __all__ = [
     "WorkerResponse",
     "WorkerEarnings",
     "WorkerStatusUpdate",
+    "WorkerJobSummary",
+    "WorkerJobHistoryResponse",
+    "WorkerQueueResponse",
     # Job
     "JobCreate",
     "JobResponse",

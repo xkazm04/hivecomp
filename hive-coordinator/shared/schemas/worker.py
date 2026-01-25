@@ -66,3 +66,42 @@ class WorkerStatusUpdate(BaseModel):
     accepts_nsfw: Optional[bool] = None
     marketplace_enabled: Optional[bool] = None
     price_per_image: Optional[int] = None
+
+
+class WorkerJobSummary(BaseModel):
+    """Schema for job summary in worker's history."""
+
+    id: UUID
+    model: str
+    width: int
+    height: int
+    steps: int
+    status: str
+    estimated_credits: int
+    actual_credits: Optional[int] = None
+    created_at: datetime
+    assigned_at: Optional[datetime] = None
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+    generation_time_ms: Optional[int] = None
+    error_message: Optional[str] = None
+
+    class Config:
+        from_attributes = True
+
+
+class WorkerJobHistoryResponse(BaseModel):
+    """Schema for worker job history response."""
+
+    jobs: List[WorkerJobSummary]
+    total: int
+    limit: int
+    offset: int
+
+
+class WorkerQueueResponse(BaseModel):
+    """Schema for worker's current queue status."""
+
+    active: List[WorkerJobSummary]
+    pending: List[WorkerJobSummary]
+    queue_size: int

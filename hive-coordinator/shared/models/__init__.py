@@ -15,6 +15,16 @@ from shared.models.character import (
     CharacterStatus,
     FeedbackType,
 )
+from shared.models.pool import (
+    Pool,
+    PoolMember,
+    PoolJoinRequest,
+    PoolInvitation,
+    PoolStatus,
+    PoolVisibility,
+    PoolRole,
+    JoinRequestStatus,
+)
 
 __all__ = [
     "Base",
@@ -32,4 +42,12 @@ __all__ = [
     "CharacterReference",
     "CharacterStatus",
     "FeedbackType",
+    "Pool",
+    "PoolMember",
+    "PoolJoinRequest",
+    "PoolInvitation",
+    "PoolStatus",
+    "PoolVisibility",
+    "PoolRole",
+    "JoinRequestStatus",
 ]

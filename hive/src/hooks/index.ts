@@ -39,3 +39,32 @@ export {
   type UseMultiSparklineBufferReturn,
 } from './useSparklineBuffer';
 export { useClipboard } from './useClipboard';
+export {
+  useWorkerJobs,
+  useWorkerJobHistory,
+  type WorkerJobHistoryItem,
+  type WorkerJobHistoryResult,
+  type WorkerQueueStatusResult,
+  type UseWorkerJobsOptions,
+  type UseWorkerJobsReturn,
+} from './useWorkerJobs';
+export {
+  useMarketData,
+  usePricingSuggestion,
+  type MarketStats,
+  type PricingSuggestion,
+  type UseMarketDataOptions,
+  type UseMarketDataReturn,
+} from './useMarketData';
+export {
+  usePools,
+  useMyPools,
+  usePoolMembers,
+  usePoolActions,
+  type PoolListing,
+  type MemberContribution,
+  type MyPoolMembership,
+  type PoolMember,
+  type UsePoolsOptions,
+  type UsePoolsReturn,
+} from './usePools';

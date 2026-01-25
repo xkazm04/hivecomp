@@ -185,6 +185,8 @@ pub fn run() {
             commands::get_queue_depth_analysis,
             commands::accept_queue_job,
             commands::get_job_details,
+            commands::get_worker_job_history,
+            commands::get_worker_queue_status,
             // Reputation commands
             commands::get_reputation_summary,
             commands::get_public_profile,
@@ -218,6 +220,9 @@ pub fn run() {
             commands::get_model_versions,
             commands::upload_model_version,
             commands::check_model_updates,
+            // Worker market stats commands
+            commands::get_detailed_market_stats,
+            commands::get_pricing_suggestion,
             // Opportunity and market intelligence commands
             commands::get_opportunity_alerts,
             commands::dismiss_opportunity_alert,
