@@ -270,6 +270,14 @@ pub fn run() {
             commands::add_character_references,
             commands::remove_character_reference,
             commands::get_character_status,
+            // P2P commands
+            commands::p2p_get_status,
+            commands::p2p_is_available,
+            commands::p2p_connect,
+            commands::p2p_disconnect,
+            commands::p2p_send_prompt,
+            commands::p2p_abort,
+            commands::p2p_get_config,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

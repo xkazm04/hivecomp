@@ -85,6 +85,9 @@ parking_lot = "0.12"
 # WebRTC for direct P2P communication
 webrtc = "0.11"
 
+# Binary data (used by WebRTC DataChannel)
+bytes = "1"
+
 # Futures utilities
 futures-util = "0.3"
 

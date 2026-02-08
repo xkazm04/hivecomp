@@ -8,6 +8,7 @@ use tokio::time::timeout;
 use tracing::instrument;
 
 use crate::errors::AppError;
+use crate::jobs::model_config::get_model_config;
 
 /// Maximum test generation timeout in seconds (10 minutes)
 /// Flux Dev and other large models can take a long time
@@ -126,19 +127,6 @@ fn find_sd_binary() -> Result<PathBuf, String> {
         .to_error_string())
 }
 
-/// Get generation parameters based on model type
-fn get_generation_params(model_type: &str) -> (u32, u32, u32, f32) {
-    // Returns (width, height, steps, cfg_scale)
-    match model_type {
-        "sd-1.5" => (512, 512, 20, 7.0),
-        "sdxl-turbo" => (512, 512, 4, 1.0),
-        "sdxl-base" => (1024, 1024, 20, 7.0),
-        "flux-schnell" => (1024, 1024, 4, 1.0),
-        "flux-dev" => (1024, 1024, 20, 3.5),
-        _ => (512, 512, 20, 7.0),
-    }
-}
-
 /// Run a test image generation using sd.cpp
 #[tauri::command]
 #[instrument(skip(app), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
@@ -174,13 +162,12 @@ pub async fn run_test_generation(
     let output_filename = format!("test_{}_{}.png", model_id, chrono::Utc::now().timestamp());
     let output_path = outputs_dir.join(&output_filename);
 
-    // Get cfg_scale based on model type (other params come from frontend)
-    let cfg_scale = match model_type.as_str() {
-        "sdxl-turbo" => 1.0,
-        "flux-schnell" => 1.0,
-        "flux-dev" => 3.5,
-        _ => 7.0,
-    };
+    // Get model config for proper generation parameters
+    let model_cfg = get_model_config(&model_type);
+    let cfg_scale = model_cfg.map_or(7.0, |c| c.cfg_scale);
+    let supports_negative = model_cfg.map_or(false, |c| c.supports_negative_prompt);
+    let sampler = model_cfg.map_or("euler", |c| c.sampler);
+    let scheduler = model_cfg.map_or("normal", |c| c.scheduler);
 
     // Emit loading progress
     let _ = app.emit("generation-progress", GenerationProgressEvent {
@@ -192,18 +179,31 @@ pub async fn run_test_generation(
     });
 
     // Build command arguments
+    let seed: u32 = rand::random();
     let mut args = vec![
         "-m".to_string(), model_path.to_string_lossy().to_string(),
         "-p".to_string(), prompt,
-        "-n".to_string(), "blurry, low quality, distorted".to_string(),
         "-o".to_string(), output_path.to_string_lossy().to_string(),
         "--steps".to_string(), steps.to_string(),
         "--cfg-scale".to_string(), cfg_scale.to_string(),
+        "--sampling-method".to_string(), sampler.to_string(),
         "-W".to_string(), width.to_string(),
         "-H".to_string(), height.to_string(),
-        "--seed".to_string(), "42".to_string(), // Fixed seed for reproducibility
+        "--seed".to_string(), seed.to_string(),
         "-v".to_string(), // Verbose output for progress parsing
     ];
+
+    // Only add negative prompt for models that support it (e.g., SD 1.5)
+    if supports_negative {
+        args.push("-n".to_string());
+        args.push("blurry, low quality, distorted".to_string());
+    }
+
+    // Add scheduler if not the default "normal"
+    if scheduler != "normal" {
+        args.push("--schedule".to_string());
+        args.push(scheduler.to_string());
+    }
 
     // Add type-specific flags
     if model_type == "flux-schnell" || model_type == "flux-dev" {

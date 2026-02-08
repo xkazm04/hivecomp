@@ -109,8 +109,13 @@ impl From<IceServerConfig> for RTCIceServer {
 }
 
 /// Default public STUN servers (used if coordinator doesn't provide ICE config).
+///
+/// Also reads TURN server configuration from environment variables:
+/// - `COMQUTE_TURN_URL`: TURN server URL (e.g., "turn:turn.example.com:3478")
+/// - `COMQUTE_TURN_USERNAME`: TURN username
+/// - `COMQUTE_TURN_CREDENTIAL`: TURN credential
 pub fn default_ice_servers() -> Vec<IceServerConfig> {
-    vec![
+    let mut servers = vec![
         IceServerConfig {
             urls: vec!["stun:stun.l.google.com:19302".to_string()],
             username: None,
@@ -126,7 +131,25 @@ pub fn default_ice_servers() -> Vec<IceServerConfig> {
             username: None,
             credential: None,
         },
-    ]
+    ];
+
+    // Add TURN server from environment if configured
+    if let Ok(turn_url) = std::env::var("COMQUTE_TURN_URL") {
+        let username = std::env::var("COMQUTE_TURN_USERNAME").ok();
+        let credential = std::env::var("COMQUTE_TURN_CREDENTIAL").ok();
+        info!(
+            "Adding TURN server from environment: {} (auth: {})",
+            turn_url,
+            username.is_some()
+        );
+        servers.push(IceServerConfig {
+            urls: vec![turn_url],
+            username,
+            credential,
+        });
+    }
+
+    servers
 }
 
 /// WebRTC connection manager for a single job.
@@ -545,6 +568,21 @@ impl WebRTCConnection {
             .map_err(|e| WebRTCError::SerializationFailed(e.to_string()))?;
 
         dc.send_text(json)
+            .await
+            .map(|_| ())
+            .map_err(|e| WebRTCError::SendFailed(e.to_string()))
+    }
+
+    /// Send raw binary data over the data channel.
+    ///
+    /// Used for binary protocol messages (prompt chunks, image chunks).
+    pub async fn send_binary(&self, data: &[u8]) -> Result<(), WebRTCError> {
+        let dc_guard = self.data_channel.read().await;
+        let dc = dc_guard.as_ref().ok_or_else(|| {
+            WebRTCError::NotConnected("Data channel not available".to_string())
+        })?;
+
+        dc.send(&bytes::Bytes::copy_from_slice(data))
             .await
             .map(|_| ())
             .map_err(|e| WebRTCError::SendFailed(e.to_string()))

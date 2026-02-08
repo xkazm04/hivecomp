@@ -115,13 +115,21 @@ const modules: ModuleConfig[] = [
   },
 ];
 
+/** Modules visible in beginner mode */
+const BEGINNER_MODULES: Set<ModuleCategory> = new Set(['service', 'settings']);
+
 export function ModuleSwitcher() {
   const activeModule = useUISettingsStore((s) => s.activeModule);
   const setActiveModule = useUISettingsStore((s) => s.setActiveModule);
+  const isBeginnerMode = useUISettingsStore((s) => s.isBeginnerMode);
+
+  const visibleModules = isBeginnerMode
+    ? modules.filter((m) => BEGINNER_MODULES.has(m.id))
+    : modules;
 
   return (
     <div className="flex items-center gap-density-xs" role="tablist" aria-label="Dashboard modules">
-      {modules.map((module) => {
+      {visibleModules.map((module) => {
         const isActive = activeModule === module.id;
 
         return (

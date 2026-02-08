@@ -1,4 +1,4 @@
-import { useDisplayStore } from '@/stores';
+import { useUISettingsStore } from '@/stores/ui-settings-store';
 import { cn } from '@/lib/cn';
 
 interface BeginnerModeToggleProps {
@@ -6,8 +6,8 @@ interface BeginnerModeToggleProps {
 }
 
 export function BeginnerModeToggle({ className }: BeginnerModeToggleProps) {
-  const isBeginnerMode = useDisplayStore((s) => s.isBeginnerMode);
-  const toggleBeginnerMode = useDisplayStore((s) => s.toggleBeginnerMode);
+  const isBeginnerMode = useUISettingsStore((s) => s.isBeginnerMode);
+  const toggleBeginnerMode = useUISettingsStore((s) => s.toggleBeginnerMode);
 
   return (
     <button

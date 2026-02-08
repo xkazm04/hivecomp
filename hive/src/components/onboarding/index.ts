@@ -2,6 +2,7 @@ export { OnboardingWizard } from './OnboardingWizard';
 export { OnboardingProgress } from './OnboardingProgress';
 export { StepWelcome } from './StepWelcome';
 export { StepGpuDetection } from './StepGpuDetection';
+export { StepEngineSetup } from './StepEngineSetup';
 export { StepModelSelection } from './StepModelSelection';
 export { StepComplete } from './StepComplete';
 export { BackgroundDownloadBanner } from './BackgroundDownloadBanner';

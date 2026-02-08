@@ -1,3 +1,4 @@
+pub mod binary_protocol;
 pub mod client;
 pub mod datachannel;
 pub mod http;
@@ -23,3 +24,9 @@ pub use recovery::{
     POOR_CONNECTION_LATENCY_THRESHOLD_MS,
 };
 pub use websocket::{ConnectionEvent, HeartbeatState, WebSocketClient};
+pub use binary_protocol::{
+    ChunkIterator, ChunkReassembler, CompletePayload, ErrorCode, ErrorPayload,
+    HandshakeAckPayload, HandshakePayload, ImageEndPayload, MessageEnvelope, MessageType,
+    ProgressPayload, PromptEndPayload, ProtocolError, compute_hash, decode_json_payload,
+    encode_json_message, verify_hash, HEADER_SIZE, MAX_CHUNK_SIZE, PROTOCOL_VERSION,
+};

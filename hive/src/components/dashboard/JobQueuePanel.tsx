@@ -236,9 +236,8 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
     async (jobId: string) => {
       try {
         await acceptJob(jobId);
-      } catch (error) {
+      } catch {
         // Error is already logged in the store
-        console.error('Failed to accept job:', error);
       }
     },
     [acceptJob]

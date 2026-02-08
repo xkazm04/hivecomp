@@ -32,8 +32,8 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
         filter: appliedFilter,
       });
       setLogs(result);
-    } catch (err) {
-      console.error('Failed to fetch command logs:', err);
+    } catch {
+      // Error handled silently - logs unavailable
     } finally {
       setIsLoading(false);
     }
@@ -43,8 +43,8 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
     try {
       const result = await invoke<CommandLogStats>('get_command_stats');
       setStats(result);
-    } catch (err) {
-      console.error('Failed to fetch command stats:', err);
+    } catch {
+      // Error handled silently - stats unavailable
     }
   }, []);
 
@@ -54,8 +54,8 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
       setLogs([]);
       setStats(null);
       await fetchStats();
-    } catch (err) {
-      console.error('Failed to clear logs:', err);
+    } catch {
+      // Error handled silently - clear failed
     }
   };
 

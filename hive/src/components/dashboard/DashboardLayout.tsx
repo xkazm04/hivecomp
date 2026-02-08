@@ -9,6 +9,7 @@ import { AvailabilityMismatchAlert } from './AvailabilityMismatchAlert';
 import { ThermalThrottleWarning } from './ThermalThrottleWarning';
 import { JobTimeoutTracker } from './JobTimeoutTracker';
 import { ModuleSwitcher } from './ModuleSwitcher';
+import { BeginnerModeToggle } from './BeginnerModeToggle';
 import {
   ServiceModule,
   MarketModule,
@@ -33,6 +34,14 @@ const logger = createLogger('DashboardLayout');
 export function DashboardLayout() {
   const activeModule = useUISettingsStore((s) => s.activeModule);
   const setActiveModule = useUISettingsStore((s) => s.setActiveModule);
+  const isBeginnerMode = useUISettingsStore((s) => s.isBeginnerMode);
+
+  // When switching to beginner mode, redirect away from hidden modules
+  useEffect(() => {
+    if (isBeginnerMode && !['service', 'settings'].includes(activeModule)) {
+      setActiveModule('service');
+    }
+  }, [isBeginnerMode, activeModule, setActiveModule]);
 
   // Listen for buffer overflow critical alerts
   useBufferOverflowAlert();
@@ -123,8 +132,10 @@ export function DashboardLayout() {
           <ModuleSwitcher />
         </div>
 
-        {/* Right section - placeholder for consistent layout */}
-        <div className="flex-shrink-0 w-[200px]" />
+        {/* Right section - Mode toggle */}
+        <div className="flex-shrink-0 w-[200px] flex justify-end">
+          <BeginnerModeToggle />
+        </div>
       </header>
 
       {/* Status header bar */}
@@ -147,9 +158,9 @@ export function DashboardLayout() {
       >
         {/* Module-based content rendering */}
         {activeModule === 'service' && <ServiceModule />}
-        {activeModule === 'market' && <MarketModule />}
-        {activeModule === 'pools' && <PoolsModule />}
-        {activeModule === 'reputation' && <ReputationModule />}
+        {!isBeginnerMode && activeModule === 'market' && <MarketModule />}
+        {!isBeginnerMode && activeModule === 'pools' && <PoolsModule />}
+        {!isBeginnerMode && activeModule === 'reputation' && <ReputationModule />}
         {activeModule === 'settings' && <SettingsModule />}
       </main>
 

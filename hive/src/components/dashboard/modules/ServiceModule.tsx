@@ -18,8 +18,40 @@ import { ActivityFeed } from '../ActivityFeed';
 import { UptimeSLAPanel } from '../UptimeSLAPanel';
 import { ReputationPanel } from '@/components/reputation';
 import { PanelErrorBoundary } from '@/components/ErrorBoundary';
+import { useUISettingsStore } from '@/stores/ui-settings-store';
 
 export function ServiceModule() {
+  const isBeginnerMode = useUISettingsStore((s) => s.isBeginnerMode);
+
+  if (isBeginnerMode) {
+    return (
+      <div
+        id="service-module"
+        role="tabpanel"
+        aria-labelledby="module-switcher-service"
+        className="grid grid-cols-2 gap-density-md h-full overflow-hidden"
+        data-testid="service-module"
+      >
+        {/* Column 1 - Connection & Job Queue */}
+        <div className="flex flex-col gap-density-md min-h-0">
+          <PanelErrorBoundary name="Connection">
+            <ConnectionPanel />
+          </PanelErrorBoundary>
+          <PanelErrorBoundary name="Job Queue">
+            <JobQueuePanel prominence="primary" />
+          </PanelErrorBoundary>
+        </div>
+
+        {/* Column 2 - GPU Stats */}
+        <div className="flex flex-col gap-density-md min-h-0">
+          <PanelErrorBoundary name="GPU Stats">
+            <GpuStatsWidget prominence="primary" />
+          </PanelErrorBoundary>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       id="service-module"

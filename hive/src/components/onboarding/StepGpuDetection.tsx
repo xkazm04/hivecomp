@@ -84,7 +84,6 @@ export function StepGpuDetection() {
   // Use the facade hook for coordinated GPU detection state management
   const {
     selectedDevice,
-    error,
     detectionErrorMessage,
     detectionSource,
     nextStep,
