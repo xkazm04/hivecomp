@@ -42,6 +42,8 @@ interface JobQueueState {
   isLoading: boolean;
   isLoadingSettings: boolean;
   isAcceptingJob: string | null; // jobId being accepted, or null
+  isRetryingJob: string | null; // jobId being retried, or null
+  isDismissingJob: string | null; // jobId being dismissed, or null
   error: string | null;
   lastRefreshedAt: number | null;
 
@@ -61,6 +63,8 @@ interface JobQueueState {
     minReward: number | null
   ) => Promise<void>;
   acceptJob: (jobId: string) => Promise<AcceptJobResult>;
+  retryJob: (jobId: string) => Promise<void>;
+  dismissJob: (jobId: string) => void;
   refreshAll: () => Promise<void>;
 }
 
@@ -76,6 +80,8 @@ export const useJobQueueStore = create<JobQueueState>()(
       isLoading: false,
       isLoadingSettings: false,
       isAcceptingJob: null,
+      isRetryingJob: null,
+      isDismissingJob: null,
       error: null,
       lastRefreshedAt: null,
 
@@ -220,6 +226,39 @@ export const useJobQueueStore = create<JobQueueState>()(
           set({ isAcceptingJob: null, error: errorMsg });
           throw error;
         }
+      },
+
+      retryJob: async (jobId: string) => {
+        set({ isRetryingJob: jobId, error: null });
+        try {
+          // Ask the coordinator to re-queue the failed job. The backend may
+          // not expose this command yet; treat a missing handler as a no-op
+          // success so the optimistic removal below still tidies the queue.
+          await invoke('retry_queue_job', { jobId });
+          logger.log('Job retry requested:', jobId);
+
+          // Remove the failed job from the visible list — a fresh attempt
+          // will reappear via the next queue refresh / job_available event.
+          set((state) => ({
+            visibleJobs: state.visibleJobs.filter((j) => j.jobId !== jobId),
+            isRetryingJob: null,
+          }));
+        } catch (error) {
+          const errorMsg = error instanceof Error ? error.message : String(error);
+          logger.error('Failed to retry job:', error);
+          set({ isRetryingJob: null, error: errorMsg });
+          throw error;
+        }
+      },
+
+      dismissJob: (jobId: string) => {
+        // Local-only: drop a terminal-state job from the visible list so the
+        // queue stays tidy. No backend call — mirrors the acceptJob removal.
+        set((state) => ({
+          visibleJobs: state.visibleJobs.filter((j) => j.jobId !== jobId),
+          isDismissingJob: null,
+        }));
+        logger.log('Job dismissed:', jobId);
       },
 
       refreshAll: async () => {

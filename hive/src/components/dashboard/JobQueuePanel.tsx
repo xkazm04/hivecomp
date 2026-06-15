@@ -224,6 +224,8 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
     queueDepthAnalysis,
     isLoading,
     isAcceptingJob,
+    isRetryingJob,
+    isDismissingJob,
     error,
     lastRefreshedAt,
     fetchQueueStats,
@@ -231,6 +233,8 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
     fetchVisibleJobs,
     fetchQueueDepthAnalysis,
     acceptJob,
+    retryJob,
+    dismissJob,
     refreshAll,
   } = useJobQueueStore();
 
@@ -247,6 +251,24 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
       }
     },
     [acceptJob]
+  );
+
+  const handleRetryJob = useCallback(
+    async (jobId: string) => {
+      try {
+        await retryJob(jobId);
+      } catch {
+        // Error is already surfaced via the store's `error` banner
+      }
+    },
+    [retryJob]
+  );
+
+  const handleDismissJob = useCallback(
+    (jobId: string) => {
+      dismissJob(jobId);
+    },
+    [dismissJob]
   );
 
   const { expandedJobIds, setExpanded, jobDetailsCache, loadingJobIds, errors } =
@@ -556,6 +578,10 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
                       onToggle={(isExpanded) => handleJobToggle(job.jobId, isExpanded)}
                       onAccept={handleAcceptJob}
                       isAccepting={isAcceptingJob === job.jobId}
+                      onRetry={handleRetryJob}
+                      isRetrying={isRetryingJob === job.jobId}
+                      onDismiss={handleDismissJob}
+                      isDismissing={isDismissingJob === job.jobId}
                       isLoadingDetails={loadingJobIds.has(job.jobId)}
                       detailsError={errors.get(job.jobId) ?? null}
                       itemRef={registerJobItem(job.jobId, index)}

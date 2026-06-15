@@ -515,11 +515,18 @@ function OutputTerminal({ output, autoScroll, onToggleAutoScroll }: OutputTermin
 
 interface ErrorTracePanelProps {
   errorTrace: JobErrorTrace;
+  /** Number of attempts already made (shown next to the retry action) */
+  retryCount?: number;
+  /** Invoked when the worker retries a recoverable failed job */
+  onRetry?: () => void;
+  /** A retry request is currently in flight */
+  isRetrying?: boolean;
 }
 
-function ErrorTracePanel({ errorTrace }: ErrorTracePanelProps) {
+function ErrorTracePanel({ errorTrace, retryCount = 0, onRetry, isRetrying }: ErrorTracePanelProps) {
   const { copyToClipboard } = useClipboard();
   const fullError = `${errorTrace.errorType}: ${errorTrace.message}\n\n${errorTrace.stackTrace || ''}`;
+  const canRetry = errorTrace.recoverable && !!onRetry;
 
   return (
     <div className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg space-y-density-sm">
@@ -576,6 +583,47 @@ function ErrorTracePanel({ errorTrace }: ErrorTracePanelProps) {
           <p className="text-gray-300 text-fluid-xs mt-1">{errorTrace.suggestedResolution}</p>
         </div>
       )}
+
+      {/* Retry action — only for recoverable failures */}
+      {canRetry && (
+        <div className="flex items-center gap-density-sm pt-2 border-t border-red-500/20">
+          <button
+            onClick={onRetry}
+            disabled={isRetrying}
+            className={cn(
+              'px-2.5 py-1 text-fluid-xs font-medium rounded transition-colors flex items-center gap-1',
+              isRetrying
+                ? 'bg-gray-700 text-gray-400 cursor-not-allowed'
+                : 'bg-cyan-600 hover:bg-cyan-500 text-white'
+            )}
+            data-testid="retry-job-btn"
+          >
+            {isRetrying ? (
+              <>
+                <Spinner size="xs" />
+                <span>Retrying…</span>
+              </>
+            ) : (
+              <>
+                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+                  />
+                </svg>
+                <span>Retry job</span>
+              </>
+            )}
+          </button>
+          {retryCount > 0 && (
+            <span className="text-fluid-xs text-yellow-500" data-testid="retry-attempt-count">
+              Attempt {retryCount + 1}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }
@@ -590,6 +638,14 @@ interface ExpandableJobCardProps {
   onToggle?: (isExpanded: boolean) => void;
   onAccept?: (jobId: string) => void;
   isAccepting?: boolean;
+  /** Retry a recoverable failed job (re-queues it) */
+  onRetry?: (jobId: string) => void;
+  /** A retry request is in flight for this job */
+  isRetrying?: boolean;
+  /** Dismiss a terminal-state job from the queue list */
+  onDismiss?: (jobId: string) => void;
+  /** A dismiss is in flight for this job */
+  isDismissing?: boolean;
   /** Real job-detail telemetry is being fetched from the backend */
   isLoadingDetails?: boolean;
   /** Error message if the job-detail fetch failed (null when none) */
@@ -605,6 +661,10 @@ export function ExpandableJobCard({
   onToggle,
   onAccept,
   isAccepting,
+  onRetry,
+  isRetrying,
+  onDismiss,
+  isDismissing,
   isLoadingDetails = false,
   detailsError = null,
   className,
@@ -646,9 +706,25 @@ export function ExpandableJobCard({
     [onAccept, job.jobId]
   );
 
+  const handleRetry = useCallback(() => {
+    onRetry?.(job.jobId);
+  }, [onRetry, job.jobId]);
+
+  const handleDismiss = useCallback(
+    (e: React.MouseEvent) => {
+      e.stopPropagation(); // Don't expand the card when dismissing
+      onDismiss?.(job.jobId);
+    },
+    [onDismiss, job.jobId]
+  );
+
   const hasFailed = job.status === 'failed';
   const isProcessing = job.status === 'processing';
   const canAccept = job.status === 'waiting' && onAccept;
+  // Terminal jobs can be cleared from the list (keeps the queue tidy).
+  const isTerminal =
+    job.status === 'failed' || job.status === 'completed' || job.status === 'cancelled';
+  const canDismiss = isTerminal && !!onDismiss;
 
   // Whether any real telemetry has been populated for this job. When false,
   // the tab panels would all show their empty states — so for terminal jobs
@@ -741,6 +817,37 @@ export function ExpandableJobCard({
           </button>
         )}
 
+        {/* Dismiss button (for terminal jobs — clears the row) */}
+        {canDismiss && (
+          <Tooltip content="Dismiss job" placement="top">
+            <button
+              onClick={handleDismiss}
+              disabled={isDismissing}
+              className={cn(
+                'p-1 rounded transition-colors flex-shrink-0',
+                isDismissing
+                  ? 'text-gray-600 cursor-not-allowed'
+                  : 'text-gray-500 hover:text-gray-300 hover:bg-white/10'
+              )}
+              data-testid={`dismiss-job-${job.jobId}`}
+              aria-label="Dismiss job"
+            >
+              {isDismissing ? (
+                <Spinner size="xs" />
+              ) : (
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    strokeWidth={2}
+                    d="M6 18L18 6M6 6l12 12"
+                  />
+                </svg>
+              )}
+            </button>
+          </Tooltip>
+        )}
+
         {/* Expand chevron */}
         <ChevronIcon
           isExpanded={state.isExpanded}
@@ -790,7 +897,14 @@ export function ExpandableJobCard({
               )}
 
               {/* Error trace (if failed) */}
-              {job.errorTrace && <ErrorTracePanel errorTrace={job.errorTrace} />}
+              {job.errorTrace && (
+                <ErrorTracePanel
+                  errorTrace={job.errorTrace}
+                  retryCount={job.retryCount}
+                  onRetry={hasFailed && onRetry ? handleRetry : undefined}
+                  isRetrying={isRetrying}
+                />
+              )}
 
               {/* Metadata row */}
               <div className="flex flex-wrap gap-density-md text-fluid-xs text-gray-400 py-2 border-t border-gray-700/50">
