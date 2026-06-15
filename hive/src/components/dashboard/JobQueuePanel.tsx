@@ -224,13 +224,19 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
     queueDepthAnalysis,
     isLoading,
     isAcceptingJob,
+    error,
     lastRefreshedAt,
     fetchQueueStats,
     fetchModelQueues,
     fetchVisibleJobs,
     fetchQueueDepthAnalysis,
     acceptJob,
+    refreshAll,
   } = useJobQueueStore();
+
+  const handleRetry = useCallback(() => {
+    void refreshAll();
+  }, [refreshAll]);
 
   const handleAcceptJob = useCallback(
     async (jobId: string) => {
@@ -322,6 +328,9 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
 
   const lastUpdated = lastRefreshedAt ? new Date(lastRefreshedAt).toLocaleTimeString() : 'Never';
 
+  // First load = a fetch is in flight and we've never successfully refreshed.
+  const isInitialLoading = isLoading && lastRefreshedAt === null;
+
   return (
     <Card
       className="h-full flex flex-col"
@@ -401,6 +410,52 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
       </CardHeader>
 
       <CardContent className="flex-1 overflow-auto scrollbar-thin space-y-3">
+        {/* Error banner — distinguishes "coordinator unreachable" from "no work" */}
+        {error && (
+          <div
+            className="flex items-start gap-2 p-2 rounded bg-red-900/20 border border-red-500/30"
+            data-testid="queue-error-banner"
+            role="alert"
+          >
+            <svg
+              className="w-3.5 h-3.5 text-red-400 mt-0.5 flex-shrink-0"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M12 9v2m0 4h.01M5.07 19h13.86c1.54 0 2.5-1.67 1.73-3L13.73 4a2 2 0 00-3.46 0L3.34 16c-.77 1.33.19 3 1.73 3z"
+              />
+            </svg>
+            <div className="min-w-0 flex-1">
+              <div className="text-[11px] text-red-300 font-medium">Couldn’t reach the queue</div>
+              <div className="text-[10px] text-gray-400 break-words">{error}</div>
+            </div>
+            <button
+              onClick={handleRetry}
+              disabled={isLoading}
+              className={`px-2 py-1 text-[10px] font-medium rounded transition-colors flex-shrink-0 ${
+                isLoading
+                  ? 'bg-gray-700 text-gray-400 cursor-not-allowed'
+                  : 'bg-red-600 hover:bg-red-500 text-white'
+              }`}
+              data-testid="queue-error-retry"
+            >
+              {isLoading ? (
+                <span className="flex items-center gap-1">
+                  <Spinner size="xs" />
+                  <span>...</span>
+                </span>
+              ) : (
+                'Retry'
+              )}
+            </button>
+          </div>
+        )}
+
         {/* Queue Depth Overview */}
         {queueStats && (
           <div className="space-y-2">
@@ -523,8 +578,37 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
                     />
                   ))
               )
+            ) : isInitialLoading ? (
+              // First load, no data yet — show a skeleton, not "empty".
+              <div
+                className="space-y-1"
+                data-testid="queue-jobs-loading"
+                aria-label="Loading jobs"
+              >
+                {[0, 1, 2].map((i) => (
+                  <div
+                    key={i}
+                    className="h-10 bg-gray-800/40 rounded animate-pulse"
+                    aria-hidden="true"
+                  />
+                ))}
+              </div>
+            ) : error ? (
+              // Fetch failed — don't claim the queue is empty.
+              <div
+                className="text-center text-gray-500 text-fluid-sm py-4"
+                data-testid="queue-jobs-error"
+              >
+                Couldn’t load jobs — see the error above.
+              </div>
             ) : (
-              <div className="text-center text-gray-500 text-fluid-sm py-4">No jobs in queue</div>
+              // Loaded successfully with zero jobs — genuinely empty.
+              <div
+                className="text-center text-gray-500 text-fluid-sm py-4"
+                data-testid="queue-jobs-empty"
+              >
+                Queue is clear — you’ll be notified when jobs arrive
+              </div>
             )}
           </div>
         </div>
