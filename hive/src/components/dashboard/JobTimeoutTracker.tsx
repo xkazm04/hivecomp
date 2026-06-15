@@ -12,14 +12,16 @@ function getExpectedDurationSeconds(modelId: string, timeoutSeconds: number): nu
   const model = MODEL_CATALOG.find((m) => m.id === modelId || modelId.includes(m.type));
   const modelType: ModelType | undefined = model?.type;
 
-  // Base expected times per model type (in seconds)
+  // Base expected generation times per model type (in seconds), keyed on the
+  // live `ModelType` union from model-catalog.ts. Typed as
+  // `Record<ModelType, number>` so a future catalog change fails compilation
+  // instead of silently falling through to the timeout-based default.
   const expectedTimes: Record<ModelType, number> = {
-    'sd-1.5': 15,
-    'sdxl-turbo': 8,
-    'sdxl-base': 45,
+    'sd35-medium': 35,
+    'sd35-large': 60,
+    'sd35-large-turbo': 20,
     'flux-schnell': 25,
     'flux-dev': 60,
-    fibo: 20,
     'flux-2-dev': 90,
   };
 
