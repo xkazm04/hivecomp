@@ -1,233 +1,132 @@
+import { useState } from 'react';
 import { cn } from '@/lib/cn';
-import { SectionHeader } from '@/components/ui/SectionHeader';
-import { Tooltip } from '@/components/ui/Tooltip';
-
-interface PercentileStat {
-  label: string;
-  percentile: number;
-  value: string;
-  sublabel?: string;
-}
+import { AchievementBadge } from './AchievementBadge';
+import { useAchievements } from '@/stores';
+import type { AchievementCategory } from '@/types/reputation';
 
 interface AchievementShowcaseProps {
   /** Optional additional styling */
   className?: string;
 }
 
-/**
- * Percentile circle visualization for network rankings.
- * Shows where this device ranks compared to the total network.
- */
-function PercentileCircle({
-  percentile,
-  label,
-  value,
-  sublabel,
-  size = 64,
-  showRank = true,
-}: {
-  percentile: number;
-  label: string;
-  value: string;
-  sublabel?: string;
-  size?: number;
-  showRank?: boolean;
-}) {
-  const strokeWidth = 4;
-  const radius = (size - strokeWidth) / 2;
-  const circumference = 2 * Math.PI * radius;
-  const strokeDashoffset = circumference - (percentile / 100) * circumference;
-
-  // Color based on percentile (higher is better)
-  const getColor = (p: number) => {
-    if (p >= 90) return { stroke: 'stroke-emerald-400', text: 'text-emerald-400', glow: 'shadow-emerald-500/30' };
-    if (p >= 75) return { stroke: 'stroke-cyan-400', text: 'text-cyan-400', glow: 'shadow-cyan-500/30' };
-    if (p >= 50) return { stroke: 'stroke-yellow-400', text: 'text-yellow-400', glow: 'shadow-yellow-500/30' };
-    if (p >= 25) return { stroke: 'stroke-orange-400', text: 'text-orange-400', glow: 'shadow-orange-500/30' };
-    return { stroke: 'stroke-gray-500', text: 'text-gray-400', glow: '' };
-  };
-
-  const colors = getColor(percentile);
-
-  const tooltipContent = (
-    <div className="text-xs space-y-1">
-      <div className="font-medium">{label}</div>
-      <div className="text-gray-400">{value}</div>
-      {showRank && (
-        <div className={cn('font-semibold', colors.text)}>
-          Top {Math.max(1, 100 - percentile)}% of network
-        </div>
-      )}
-    </div>
-  );
-
-  return (
-    <Tooltip content={tooltipContent} placement="top">
-      <div className="flex flex-col items-center gap-1 cursor-help">
-        {/* Circle */}
-        <div
-          className={cn('relative rounded-full', colors.glow && `shadow-lg ${colors.glow}`)}
-          style={{ width: size, height: size }}
-        >
-          <svg className="transform -rotate-90" width={size} height={size}>
-            {/* Background circle */}
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={strokeWidth}
-              className="text-gray-800"
-            />
-            {/* Progress circle */}
-            <circle
-              cx={size / 2}
-              cy={size / 2}
-              r={radius}
-              fill="none"
-              strokeWidth={strokeWidth}
-              strokeDasharray={circumference}
-              strokeDashoffset={strokeDashoffset}
-              strokeLinecap="round"
-              className={cn('transition-all duration-700 ease-out', colors.stroke)}
-            />
-          </svg>
-          {/* Center text */}
-          <div className="absolute inset-0 flex flex-col items-center justify-center">
-            <span className={cn('text-sm font-bold font-mono', colors.text)}>
-              {percentile}
-            </span>
-            <span className="text-[8px] text-gray-500 uppercase">%ile</span>
-          </div>
-        </div>
-        {/* Label */}
-        <span className="text-[10px] text-gray-500 text-center leading-tight max-w-[60px] truncate">
-          {label}
-        </span>
-        {sublabel && (
-          <span className="text-[9px] text-gray-600 font-mono">{sublabel}</span>
-        )}
-      </div>
-    </Tooltip>
-  );
-}
+const CATEGORIES: { id: AchievementCategory | 'all'; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'jobs', label: 'Jobs' },
+  { id: 'uptime', label: 'Uptime' },
+  { id: 'speed', label: 'Speed' },
+  { id: 'quality', label: 'Quality' },
+  { id: 'special', label: 'Special' },
+];
 
 /**
- * Network percentile showcase - shows where this device ranks
- * compared to the total network in various metrics.
+ * Achievement showcase - renders the real achievement badge grid sourced
+ * from the reputation store (24-definition system), with category filtering,
+ * progress rings, rarity chips, and an unlocked/points summary.
  *
- * Replaces the old achievement badge grid with compact percentile circles.
+ * Unlocked achievements are sorted ahead of locked ones so earned badges lead.
  */
 export function AchievementShowcase({ className }: AchievementShowcaseProps) {
-  // Mock percentile data - in production, these would come from the store
-  const speedPercentile: PercentileStat = {
-    label: 'Speed',
-    percentile: 78,
-    value: '2.3s avg inference',
-    sublabel: '2.3s',
-  };
+  const achievements = useAchievements();
+  const [selectedCategory, setSelectedCategory] = useState<AchievementCategory | 'all'>('all');
 
-  const dailyImages: PercentileStat = {
-    label: 'Daily',
-    percentile: 65,
-    value: '847 images today',
-    sublabel: '847',
-  };
+  const filteredAchievements = (
+    selectedCategory === 'all'
+      ? achievements
+      : achievements.filter((a) => a.category === selectedCategory)
+  )
+    .slice()
+    .sort((a, b) => {
+      // Unlocked first, then by descending progress for locked ones.
+      if (a.unlocked !== b.unlocked) return a.unlocked ? -1 : 1;
+      if (!a.unlocked) return b.progress - a.progress;
+      return 0;
+    });
 
-  const weeklyImages: PercentileStat = {
-    label: 'Weekly',
-    percentile: 72,
-    value: '5.2k images this week',
-    sublabel: '5.2k',
-  };
-
-  const monthlyImages: PercentileStat = {
-    label: 'Monthly',
-    percentile: 81,
-    value: '21.4k images this month',
-    sublabel: '21.4k',
-  };
-
-  // Per-model stats
-  const modelStats: PercentileStat[] = [
-    { label: 'Flux 2', percentile: 85, value: '8.2k images with Flux 2', sublabel: '8.2k' },
-    { label: 'SD XL', percentile: 68, value: '6.1k images with Stable Diffusion', sublabel: '6.1k' },
-    { label: 'Schnell', percentile: 92, value: '4.8k images with Flux Schnell', sublabel: '4.8k' },
-  ];
+  const unlockedCount = achievements.filter((a) => a.unlocked).length;
+  const totalPoints = achievements
+    .filter((a) => a.unlocked)
+    .reduce((sum, a) => sum + a.points, 0);
 
   return (
     <div
       className={cn('space-y-3', className)}
       data-testid="achievement-showcase"
       role="region"
-      aria-label="Network ranking percentiles"
+      aria-label="Earned achievements"
     >
-      {/* Speed Section */}
-      <div>
-        <SectionHeader label="Performance" status="active" compact align="left" />
-        <div className="flex justify-center pt-2">
-          <PercentileCircle
-            percentile={speedPercentile.percentile}
-            label={speedPercentile.label}
-            value={speedPercentile.value}
-            sublabel={speedPercentile.sublabel}
-            size={56}
-          />
+      {achievements.length === 0 ? (
+        <div
+          className="flex flex-col items-center justify-center py-8 text-center"
+          data-testid="achievement-showcase-empty"
+        >
+          <svg
+            className="w-10 h-10 text-gray-600 mb-2"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="2"
+          >
+            <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6" />
+            <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18" />
+            <path d="M4 22h16" />
+            <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22" />
+            <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22" />
+            <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z" />
+          </svg>
+          <p className="text-xs text-gray-500">No achievements yet</p>
+          <p className="text-[10px] text-gray-600 mt-0.5">
+            Complete jobs to start earning badges.
+          </p>
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Category filter */}
+          <div className="flex flex-wrap gap-1">
+            {CATEGORIES.map((cat) => (
+              <button
+                key={cat.id}
+                onClick={() => setSelectedCategory(cat.id)}
+                className={cn(
+                  'px-2 py-1 text-xs rounded-md transition-colors',
+                  selectedCategory === cat.id
+                    ? 'bg-comqute-fuchsia/20 text-comqute-fuchsia'
+                    : 'text-gray-400 hover:text-gray-300 hover:bg-comqute-surface'
+                )}
+                data-testid={`achievement-filter-${cat.id}`}
+              >
+                {cat.label}
+              </button>
+            ))}
+          </div>
 
-      {/* Images Generated Section */}
-      <div>
-        <SectionHeader label="Images Generated" compact align="left" />
-        <div className="flex justify-around pt-2">
-          <PercentileCircle
-            percentile={dailyImages.percentile}
-            label={dailyImages.label}
-            value={dailyImages.value}
-            sublabel={dailyImages.sublabel}
-            size={48}
-          />
-          <PercentileCircle
-            percentile={weeklyImages.percentile}
-            label={weeklyImages.label}
-            value={weeklyImages.value}
-            sublabel={weeklyImages.sublabel}
-            size={48}
-          />
-          <PercentileCircle
-            percentile={monthlyImages.percentile}
-            label={monthlyImages.label}
-            value={monthlyImages.value}
-            sublabel={monthlyImages.sublabel}
-            size={48}
-          />
-        </div>
-      </div>
+          {/* Achievement grid */}
+          {filteredAchievements.length === 0 ? (
+            <div
+              className="py-6 text-center text-xs text-gray-500"
+              data-testid="achievement-showcase-empty-category"
+            >
+              No achievements in this category yet.
+            </div>
+          ) : (
+            <div className="grid grid-cols-4 gap-3">
+              {filteredAchievements.map((achievement) => (
+                <AchievementBadge
+                  key={achievement.id}
+                  achievement={achievement}
+                  size="lg"
+                  showProgress
+                  showRarity
+                />
+              ))}
+            </div>
+          )}
 
-      {/* Per-Model Stats Section */}
-      <div>
-        <SectionHeader label="Top Models" compact align="left" />
-        <div className="flex justify-around pt-2">
-          {modelStats.map((stat) => (
-            <PercentileCircle
-              key={stat.label}
-              percentile={stat.percentile}
-              label={stat.label}
-              value={stat.value}
-              sublabel={stat.sublabel}
-              size={48}
-            />
-          ))}
-        </div>
-      </div>
-
-      {/* Summary footer */}
-      <div className="text-center pt-2 border-t border-comqute-border/50">
-        <span className="text-[10px] text-gray-600">
-          Compared against 12,847 active workers
-        </span>
-      </div>
+          {/* Stats summary */}
+          <div className="text-center text-xs text-gray-500 pt-2 border-t border-comqute-border/50 mt-3">
+            {unlockedCount} of {achievements.length} unlocked • {totalPoints} points
+          </div>
+        </>
+      )}
     </div>
   );
 }
