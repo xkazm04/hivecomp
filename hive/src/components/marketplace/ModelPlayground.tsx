@@ -29,6 +29,15 @@ interface ModelPlaygroundProps {
 
 type PlaygroundStep = 'prompt' | 'generating' | 'result';
 
+// Hard ceiling on how long we'll poll a single generation before bailing,
+// regardless of the estimate. A stuck job behind a dead worker should not
+// trap the user in a never-ending spinner.
+const MAX_PLAYGROUND_POLL_MS = 5 * 60 * 1000;
+// How many consecutive get_playground_status failures we tolerate before
+// surfacing an error to the user. Single transient IPC failures are normal.
+const MAX_CONSECUTIVE_POLL_ERRORS = 5;
+const POLL_INTERVAL_MS = 1000;
+
 export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPlaygroundProps) {
   const [step, setStep] = useState<PlaygroundStep>('prompt');
   const [prompt, setPrompt] = useState('');
@@ -39,45 +48,65 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
   const [result, setResult] = useState<PlaygroundGenerationResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [isEstimating, setIsEstimating] = useState(false);
-
-  const generationIdRef = useRef<string | null>(null);
-  const pollingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  // generationId lives in state (not just a ref) so the polling useEffect
+  // below is keyed on it — that guarantees the interval is created and
+  // cleaned up in the same effect, surviving route-change unmounts that
+  // never flip isOpen.
+  const [generationId, setGenerationId] = useState<string | null>(null);
 
   // Get sample prompts for this model's category
   const samplePrompts =
     SAMPLE_PROMPTS_BY_CATEGORY[model.category] || SAMPLE_PROMPTS_BY_CATEGORY.other;
 
-  // Initialize with default sample prompt
+  // Initialize with default sample prompt. Keyed on model.id via a ref so that
+  // swapping to a different model (either by re-mount with isOpen=true or by
+  // close/reopen before the 300ms cleanup below fires) resets prompt/negative
+  // to the new category's sample — otherwise users would see Anime defaults
+  // when trying a ProductPhotography model and waste credits on garbage output.
+  // The ref prevents re-initialization on incidental re-renders, so user edits
+  // to the prompt textarea survive parent re-renders for the same model.
+  const initializedModelIdRef = useRef<string | null>(null);
   useEffect(() => {
-    if (isOpen && !selectedSample) {
+    if (!isOpen) {
+      initializedModelIdRef.current = null;
+      return;
+    }
+    if (initializedModelIdRef.current !== model.id) {
       const defaultSample = getDefaultSamplePrompt(model.category);
       setSelectedSample(defaultSample);
       setPrompt(defaultSample.prompt);
       setNegativePrompt(defaultSample.negativePrompt || '');
+      initializedModelIdRef.current = model.id;
     }
-  }, [isOpen, model.category, selectedSample]);
+  }, [isOpen, model.id, model.category]);
 
-  // Cleanup on close
+  // Reset transient state when the modal closes. The polling interval is
+  // managed by its own effect (see below), so we don't need to touch it here.
   useEffect(() => {
     if (!isOpen) {
-      if (pollingIntervalRef.current) {
-        clearInterval(pollingIntervalRef.current);
-        pollingIntervalRef.current = null;
-      }
-      // Reset state after animation
       const timer = setTimeout(() => {
         setStep('prompt');
         setEstimate(null);
         setStatus(null);
         setResult(null);
         setError(null);
-        generationIdRef.current = null;
+        setGenerationId(null);
       }, 300);
       return () => clearTimeout(timer);
     }
   }, [isOpen]);
 
-  // Fetch estimate when prompt changes
+  // Fetch estimate when prompt changes.
+  //
+  // Deps depend on the SCALAR fields of model.stats / model.pricing rather
+  // than the nested objects: any parent re-render (e.g. marketplace store
+  // refresh) reconstructs model and gives nested objects fresh identity,
+  // even with unchanged values. That would re-fire the estimate IPC on every
+  // background re-render (the 500ms debounce just keeps getting reset),
+  // producing a constant trickle of Tauri calls on busy marketplaces.
+  const avgGenerationTimeMs = model.stats.avgGenerationTimeMs;
+  const activeWorkers = model.stats.activeWorkers;
+  const pricePerGeneration = model.pricing.pricePerGeneration;
   useEffect(() => {
     const fetchEstimate = async () => {
       if (!prompt.trim() || step !== 'prompt') return;
@@ -96,9 +125,9 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
         console.error('Failed to get estimate:', err);
         // Use default estimate on error
         setEstimate({
-          estimatedTimeMs: model.stats.avgGenerationTimeMs || 5000,
-          estimatedCostCredits: model.pricing.pricePerGeneration,
-          availableWorkers: model.stats.activeWorkers,
+          estimatedTimeMs: avgGenerationTimeMs || 5000,
+          estimatedCostCredits: pricePerGeneration,
+          availableWorkers: activeWorkers,
           queuePosition: 0,
         });
       } finally {
@@ -108,7 +137,100 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
 
     const debounce = setTimeout(fetchEstimate, 500);
     return () => clearTimeout(debounce);
-  }, [prompt, negativePrompt, model.id, model.stats, model.pricing, step]);
+  }, [
+    prompt,
+    negativePrompt,
+    model.id,
+    avgGenerationTimeMs,
+    activeWorkers,
+    pricePerGeneration,
+    step,
+  ]);
+
+  // Poll generation status. Keyed on generationId so cleanup is co-located
+  // with the interval — guarantees the timer is cleared on unmount, on
+  // generation completion (setGenerationId(null)), and on isOpen flipping
+  // false. The cap and error-budget convert a stuck/disconnected worker into
+  // a clean error instead of a hang.
+  const estimatedTimeMs = estimate?.estimatedTimeMs;
+  useEffect(() => {
+    if (!generationId) return;
+
+    const maxPollingMs = Math.min(
+      estimatedTimeMs ? estimatedTimeMs * 3 : MAX_PLAYGROUND_POLL_MS,
+      MAX_PLAYGROUND_POLL_MS
+    );
+    const pollStartMs = Date.now();
+    let consecutiveErrors = 0;
+    let cancelled = false;
+
+    const interval = setInterval(async () => {
+      if (cancelled) return;
+
+      if (Date.now() - pollStartMs > maxPollingMs) {
+        cancelled = true;
+        clearInterval(interval);
+        setError(
+          `Generation timed out after ${Math.round(maxPollingMs / 1000)}s. The worker may be unresponsive.`
+        );
+        setStep('prompt');
+        setGenerationId(null);
+        return;
+      }
+
+      try {
+        const statusResponse = await invoke<PlaygroundGenerationStatus>(
+          'get_playground_status',
+          { generationId }
+        );
+        consecutiveErrors = 0;
+        if (cancelled) return;
+        setStatus(statusResponse);
+
+        if (statusResponse.status === 'completed') {
+          cancelled = true;
+          clearInterval(interval);
+          try {
+            const resultResponse = await invoke<PlaygroundGenerationResult>(
+              'get_playground_result',
+              { generationId }
+            );
+            setResult(resultResponse);
+            setStep('result');
+          } catch (err) {
+            console.error('Failed to fetch playground result:', err);
+            setError(err instanceof Error ? err.message : 'Failed to fetch result');
+            setStep('prompt');
+          } finally {
+            setGenerationId(null);
+          }
+        } else if (statusResponse.status === 'failed') {
+          cancelled = true;
+          clearInterval(interval);
+          setError(statusResponse.error || 'Generation failed');
+          setStep('prompt');
+          setGenerationId(null);
+        }
+      } catch (err) {
+        console.error('Failed to get status:', err);
+        consecutiveErrors += 1;
+        if (consecutiveErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+          cancelled = true;
+          clearInterval(interval);
+          setError(
+            `Lost connection to worker after ${MAX_CONSECUTIVE_POLL_ERRORS} failed status checks. Please try again.`
+          );
+          setStep('prompt');
+          setGenerationId(null);
+        }
+      }
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      clearInterval(interval);
+    };
+  }, [generationId, estimatedTimeMs]);
 
   const handleSelectSample = useCallback((sample: SamplePrompt) => {
     setSelectedSample(sample);
@@ -127,7 +249,6 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
     });
 
     try {
-      // Start generation
       const response = await invoke<{ generationId: string; estimate: PlaygroundEstimate }>(
         'start_playground_generation',
         {
@@ -139,46 +260,10 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
         }
       );
 
-      generationIdRef.current = response.generationId;
       setEstimate(response.estimate);
-
-      // Poll for status
-      pollingIntervalRef.current = setInterval(async () => {
-        if (!generationIdRef.current) return;
-
-        try {
-          const statusResponse = await invoke<PlaygroundGenerationStatus>('get_playground_status', {
-            generationId: generationIdRef.current,
-          });
-
-          setStatus(statusResponse);
-
-          if (statusResponse.status === 'completed') {
-            if (pollingIntervalRef.current) {
-              clearInterval(pollingIntervalRef.current);
-              pollingIntervalRef.current = null;
-            }
-
-            // Fetch result
-            const resultResponse = await invoke<PlaygroundGenerationResult>(
-              'get_playground_result',
-              { generationId: generationIdRef.current }
-            );
-
-            setResult(resultResponse);
-            setStep('result');
-          } else if (statusResponse.status === 'failed') {
-            if (pollingIntervalRef.current) {
-              clearInterval(pollingIntervalRef.current);
-              pollingIntervalRef.current = null;
-            }
-            setError(statusResponse.error || 'Generation failed');
-            setStep('prompt');
-          }
-        } catch (err) {
-          console.error('Failed to get status:', err);
-        }
-      }, 1000);
+      // Trigger the polling effect — interval lifecycle is owned there so
+      // route-change unmount can't leak the timer.
+      setGenerationId(response.generationId);
     } catch (err) {
       console.error('Failed to start generation:', err);
       setError(err instanceof Error ? err.message : 'Failed to start generation');
@@ -198,6 +283,14 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
       onClose();
     }
   }, [step, onClose]);
+
+  // Worker availability for gating "Generate". Prefer the live figure from the
+  // estimate (reflects real-time queue/worker state from the backend); fall
+  // back to the model's cached stat when no estimate has loaded yet. When zero,
+  // we don't hide the action — we keep it visible but disabled and explain why,
+  // so the user understands availability instead of facing a dead/empty step.
+  const availableWorkers = estimate?.availableWorkers ?? model.stats.activeWorkers;
+  const noWorkersAvailable = availableWorkers <= 0;
 
   if (!isOpen) return null;
 
@@ -304,6 +397,48 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
                 {error && (
                   <div className="bg-red-900/20 border border-red-500/30 rounded-lg p-4 text-red-400 text-sm">
                     {error}
+                  </div>
+                )}
+
+                {/* No-workers empty state. Shown instead of silently letting the
+                    user click Generate into an unservable queue — explains the
+                    gating and offers the local-download path as a way forward. */}
+                {noWorkersAvailable && (
+                  <div
+                    className="bg-amber-900/20 border border-amber-500/30 rounded-lg p-4 flex items-start gap-3"
+                    data-testid="playground-no-workers-notice"
+                  >
+                    <svg
+                      className="w-5 h-5 text-amber-400 shrink-0 mt-0.5"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    >
+                      <circle cx="12" cy="12" r="10" />
+                      <path d="M12 8v4M12 16h.01" strokeLinecap="round" />
+                    </svg>
+                    <div className="text-sm">
+                      <p className="text-amber-300 font-medium">No workers online right now</p>
+                      <p className="text-comqute-muted mt-1">
+                        This model has no available workers to run a live trial at the moment. Try
+                        again shortly, or download the model to run it locally.
+                      </p>
+                      {onDownload && (
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          className="mt-3"
+                          onClick={() => {
+                            onDownload();
+                            onClose();
+                          }}
+                          data-testid="playground-no-workers-download-btn"
+                        >
+                          Download to run locally
+                        </Button>
+                      )}
+                    </div>
                   </div>
                 )}
 
@@ -530,11 +665,16 @@ export function ModelPlayground({ model, isOpen, onClose, onDownload }: ModelPla
                 <Button
                   variant="primary"
                   onClick={handleGenerate}
-                  disabled={!prompt.trim() || isEstimating}
+                  disabled={!prompt.trim() || isEstimating || noWorkersAvailable}
                   isLoading={isEstimating}
+                  title={
+                    noWorkersAvailable
+                      ? 'No workers are online to run a live trial right now — try again shortly.'
+                      : undefined
+                  }
                   data-testid="playground-generate-btn"
                 >
-                  {isEstimating ? 'Estimating...' : 'Generate'}
+                  {isEstimating ? 'Estimating...' : noWorkersAvailable ? 'No workers available' : 'Generate'}
                 </Button>
               </>
             )}
