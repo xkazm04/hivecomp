@@ -72,7 +72,7 @@ export function ContributionHistoryChart({ className, days = 30 }: ContributionH
               className={cn(
                 'px-2.5 py-1 text-xs font-medium rounded-md transition-colors',
                 selectedMetric === metric.id
-                  ? `bg-${metric.color === 'cyan' ? 'comqute-cyan' : metric.color}-500/20 text-${metric.color === 'cyan' ? 'comqute-cyan' : metric.color}-400`
+                  ? 'font-semibold'
                   : 'text-gray-400 hover:text-gray-300 hover:bg-comqute-surface'
               )}
               style={{
@@ -149,11 +149,11 @@ export function ContributionHistoryChart({ className, days = 30 }: ContributionH
                 return (
                   <div
                     key={i}
-                    className="flex-1 flex flex-col items-center group"
+                    className="relative flex-1 h-full flex flex-col justify-end items-center group"
                     data-testid={`history-bar-${i}`}
                   >
                     {/* Tooltip */}
-                    <div className="hidden group-hover:block absolute -translate-y-full mb-2 px-2 py-1 rounded bg-comqute-dark border border-comqute-border text-xs z-10">
+                    <div className="hidden group-hover:block absolute bottom-full left-1/2 -translate-x-1/2 mb-2 px-2 py-1 rounded bg-comqute-dark border border-comqute-border text-xs whitespace-nowrap z-10 pointer-events-none">
                       <div className="font-medium">{data.label}</div>
                       <div style={{ color: getMetricColor(selectedMetric) }}>
                         {formatMetricValue(data.value, selectedMetric)}
@@ -162,6 +162,7 @@ export function ContributionHistoryChart({ className, days = 30 }: ContributionH
                     {/* Bar */}
                     <div
                       className="w-full rounded-t transition-all duration-200 group-hover:opacity-80"
+                      title={`${data.label}: ${formatMetricValue(data.value, selectedMetric)}`}
                       style={{
                         height: `${Math.max(height, 2)}%`,
                         backgroundColor: getMetricColor(selectedMetric),
@@ -173,15 +174,24 @@ export function ContributionHistoryChart({ className, days = 30 }: ContributionH
               })}
             </div>
 
-            {/* X-axis labels (every 7 days) */}
-            <div className="flex justify-between mt-2">
-              {chartData
-                .filter((_, i) => i % 7 === 0 || i === chartData.length - 1)
-                .map((data, i) => (
-                  <span key={i} className="text-xs text-gray-500">
-                    {data.label}
+            {/* X-axis labels (every 7 days) — one slot per bar so labels stay aligned */}
+            <div className="flex gap-0.5 mt-2">
+              {chartData.map((data, i) => {
+                const isLast = i === chartData.length - 1;
+                const showLabel = i % 7 === 0 || isLast;
+                const align = i === 0 ? 'text-left' : isLast ? 'text-right' : 'text-center';
+                return (
+                  <span
+                    key={i}
+                    className={cn(
+                      'flex-1 text-xs text-gray-500 whitespace-nowrap overflow-visible',
+                      align
+                    )}
+                  >
+                    {showLabel ? data.label : ''}
                   </span>
-                ))}
+                );
+              })}
             </div>
           </div>
         )}
