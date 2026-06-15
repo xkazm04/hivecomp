@@ -1,5 +1,6 @@
 import { useDensityStore, type DensityMode, useDisplayStore } from '@/stores';
 import { cn } from '@/lib/cn';
+import { PreferencesBackupSection } from './PreferencesBackupSection';
 
 interface DensityOption {
   value: DensityMode;
@@ -297,6 +298,9 @@ export function DisplaySection() {
           <div className="text-fluid-xs text-comqute-muted">Extra small text</div>
         </div>
       </div>
+
+      {/* Backup / Import / Reset preferences */}
+      <PreferencesBackupSection />
     </div>
   );
 }
