@@ -113,12 +113,12 @@ export const WidgetGrid = memo(function WidgetGrid({
     [widgets]
   );
 
-  // Generate column class based on count
-  const gridColsClass = `grid-cols-${columns}`;
-
+  // Set columns via inline style so Tailwind v4 JIT (no safelist) can't purge
+  // a dynamic `grid-cols-${columns}` class; column count is fully data-driven.
   return (
     <div
-      className={`grid ${gridColsClass} ${gap} h-full ${className}`}
+      className={`grid ${gap} h-full ${className}`}
+      style={{ gridTemplateColumns: `repeat(${columns}, minmax(0, 1fr))` }}
       data-testid="widget-grid"
       role="region"
       aria-label="Dashboard widgets"
