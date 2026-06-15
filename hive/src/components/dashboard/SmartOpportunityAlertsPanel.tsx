@@ -5,7 +5,7 @@
  * Correlates related alerts, groups by root cause, and shows correlation graphs.
  */
 
-import { useEffect, useCallback, useState, useMemo } from 'react';
+import { useEffect, useCallback, useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   Card,
@@ -15,13 +15,17 @@ import {
   type CardProminence,
 } from '@/components/ui/Card';
 import { Spinner } from '@/components/ui/Spinner';
-import { useOpportunityStore, formatRate } from '@/stores';
+import {
+  useOpportunityStore,
+  formatRate,
+  getPriorityColor,
+  getPriorityBgColor,
+} from '@/stores';
+import type { OpportunityAlert, OpportunityPriority } from '@/types/opportunity';
 import {
   useSmartAlertStore,
   useActiveGroups,
   useGroupingStats,
-  useSelectedGroup,
-  useSelectedAlert,
   useCriticalGroupsCount,
 } from '@/stores/smart-alert-store';
 import { AlertGroupsList } from './AlertGroup';
@@ -194,6 +198,107 @@ function MarketSummary() {
 }
 
 // ============================================================================
+// Flat List Alert Item (List / non-grouped view)
+// ============================================================================
+
+function getTimeAgo(timestamp: number): string {
+  const seconds = Math.floor((Date.now() - timestamp) / 1000);
+
+  if (seconds < 60) return 'just now';
+  if (seconds < 3600) return `${Math.floor(seconds / 60)}m ago`;
+  if (seconds < 86400) return `${Math.floor(seconds / 3600)}h ago`;
+  return `${Math.floor(seconds / 86400)}d ago`;
+}
+
+function FlatPriorityBadge({ priority }: { priority: OpportunityPriority }) {
+  const labels: Record<OpportunityPriority, string> = {
+    urgent: 'URGENT',
+    high: 'HIGH',
+    medium: 'MED',
+    low: 'LOW',
+  };
+
+  return (
+    <span
+      className={cn(
+        'px-1.5 py-0.5 rounded text-[10px] font-bold uppercase',
+        getPriorityBgColor(priority),
+        getPriorityColor(priority)
+      )}
+      data-testid={`priority-badge-${priority}`}
+    >
+      {labels[priority]}
+    </span>
+  );
+}
+
+interface FlatAlertItemProps {
+  alert: OpportunityAlert;
+  onDismiss: (id: string) => void;
+  onAction: (id: string) => void;
+}
+
+function FlatAlertItem({ alert, onDismiss, onAction }: FlatAlertItemProps) {
+  const timeAgo = getTimeAgo(alert.detectedAt);
+
+  return (
+    <div
+      className={cn(
+        'p-3 rounded-lg border transition-all duration-200 hover:scale-[1.01]',
+        getPriorityBgColor(alert.priority)
+      )}
+      data-testid={`opportunity-alert-${alert.id}`}
+    >
+      <div className="flex items-start gap-2">
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <FlatPriorityBadge priority={alert.priority} />
+            <span className="text-[10px] text-gray-500">{timeAgo}</span>
+          </div>
+          <h4 className="text-fluid-sm font-medium text-white truncate">{alert.title}</h4>
+          <p className="text-xs text-gray-400 mt-0.5 line-clamp-2">{alert.message}</p>
+
+          {/* Potential earnings */}
+          {alert.potentialEarningsCents && (
+            <div className="flex items-center gap-1 mt-2">
+              <span className="text-[10px] text-gray-500">Potential:</span>
+              <span className="text-fluid-sm font-semibold text-comqute-cyan">
+                {formatRate(alert.potentialEarningsCents)}
+              </span>
+              {alert.rateMultiplier && alert.rateMultiplier > 1 && (
+                <span className="text-[10px] text-emerald-400">
+                  ({((alert.rateMultiplier - 1) * 100).toFixed(0)}% bonus)
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Actions */}
+          <div className="flex items-center gap-2 mt-2">
+            {alert.actionLabel && (
+              <button
+                onClick={() => onAction(alert.id)}
+                className="px-2 py-1 text-xs font-medium bg-comqute-cyan/20 text-comqute-cyan rounded hover:bg-comqute-cyan/30 transition-colors"
+                data-testid={`alert-action-${alert.id}`}
+              >
+                {alert.actionLabel}
+              </button>
+            )}
+            <button
+              onClick={() => onDismiss(alert.id)}
+              className="px-2 py-1 text-xs text-gray-500 hover:text-gray-300 transition-colors"
+              data-testid={`alert-dismiss-${alert.id}`}
+            >
+              Dismiss
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ============================================================================
 // Main Panel Component
 // ============================================================================
 
@@ -203,11 +308,19 @@ interface SmartOpportunityAlertsPanelProps {
 
 export function SmartOpportunityAlertsPanel({ prominence }: SmartOpportunityAlertsPanelProps) {
   // Use useShallow to prevent infinite re-renders from array selectors
-  const { isLoading, fetchOpportunityAlerts, alerts } = useOpportunityStore(
+  const {
+    isLoading,
+    fetchOpportunityAlerts,
+    alerts,
+    dismissAlert: dismissOpportunityAlert,
+    actOnAlert,
+  } = useOpportunityStore(
     useShallow((state) => ({
       isLoading: state.isLoading,
       fetchOpportunityAlerts: state.fetchOpportunityAlerts,
       alerts: state.alerts,
+      dismissAlert: state.dismissAlert,
+      actOnAlert: state.actOnAlert,
     }))
   );
 
@@ -298,6 +411,29 @@ export function SmartOpportunityAlertsPanel({ prominence }: SmartOpportunityAler
   const handleCloseRelatedIssues = useCallback(() => {
     selectAlert(null);
   }, [selectAlert]);
+
+  // Flat-list (List mode) handlers — operate on the real opportunity store data
+  const handleFlatDismiss = useCallback(
+    async (alertId: string) => {
+      try {
+        await dismissOpportunityAlert(alertId);
+      } catch {
+        // Error logged in store
+      }
+    },
+    [dismissOpportunityAlert]
+  );
+
+  const handleFlatAction = useCallback(
+    async (alertId: string) => {
+      try {
+        await actOnAlert(alertId);
+      } catch {
+        // Error logged in store
+      }
+    },
+    [actOnAlert]
+  );
 
   return (
     <Card
@@ -399,10 +535,16 @@ export function SmartOpportunityAlertsPanel({ prominence }: SmartOpportunityAler
               maxCollapsedAlerts={config.maxCollapsedAlerts}
             />
           ) : (
-            /* Legacy List View - Fallback to original behavior */
-            <div className="text-center py-4 text-xs text-gray-500">
-              Smart grouping is disabled. Enable it for intelligent alert correlation.
-            </div>
+            /* Flat List View — renders the real opportunity alerts with their
+               earnings + action/dismiss buttons (the "List" toggle state) */
+            activeAlerts.map((alert) => (
+              <FlatAlertItem
+                key={alert.id}
+                alert={alert}
+                onDismiss={handleFlatDismiss}
+                onAction={handleFlatAction}
+              />
+            ))
           )}
         </div>
 
