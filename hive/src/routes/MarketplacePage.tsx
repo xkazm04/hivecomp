@@ -5,11 +5,19 @@ import { Card, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
 import {
+  FilterSidebar as FilterSidebarWrapper,
+  FormSelect,
+  FormInput,
+  FormCheckbox,
+} from '@/components/ui/form';
+import {
   MarketplaceModelCard,
   ModelUploadForm,
   ModelAnalytics,
   ModelPricingSettings,
   CommunityPrompts,
+  ComparisonBar,
+  ComparisonTable,
 } from '@/components/marketplace';
 import {
   MODEL_CATEGORY_LABELS,
@@ -33,6 +41,19 @@ const SORT_OPTIONS: { value: MarketplaceSortBy; label: string }[] = [
 
 const CATEGORIES = Object.entries(MODEL_CATEGORY_LABELS) as [ModelCategory, string][];
 
+const CATEGORY_OPTIONS = CATEGORIES.map(([value, label]) => ({ value, label }));
+const BASE_MODEL_OPTIONS = [
+  { value: 'SD 1.5', label: 'SD 1.5' },
+  { value: 'SDXL', label: 'SDXL' },
+  { value: 'Flux', label: 'Flux' },
+];
+const RATING_OPTIONS = [
+  { value: '4.5', label: '4.5+ ⭐' },
+  { value: '4.0', label: '4.0+ ⭐' },
+  { value: '3.5', label: '3.5+ ⭐' },
+  { value: '3.0', label: '3.0+ ⭐' },
+];
+
 function FilterSidebar() {
   const { filters, setFilters, sortBy, setSortBy, resetFilters } = useMarketplaceModelsStore();
   const [localQuery, setLocalQuery] = useState(filters.query || '');
@@ -42,9 +63,7 @@ function FilterSidebar() {
   }, [filters, localQuery, setFilters]);
 
   return (
-    <div className="bg-comqute-dark rounded-xl p-4 space-y-4">
-      <h3 className="text-white font-semibold mb-3">Filters</h3>
-
+    <FilterSidebarWrapper>
       {/* Search */}
       <div>
         <label className="text-comqute-muted text-xs block mb-1">Search</label>
@@ -69,132 +88,85 @@ function FilterSidebar() {
         </div>
       </div>
 
-      {/* Sort */}
-      <div>
-        <label className="text-comqute-muted text-xs block mb-1">Sort By</label>
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as MarketplaceSortBy)}
-          className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-2 text-sm text-white"
-          data-testid="marketplace-sort-select"
-        >
-          {SORT_OPTIONS.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-      </div>
+      <FormSelect
+        label="Sort By"
+        value={sortBy}
+        onChange={(e) => setSortBy(e.target.value as MarketplaceSortBy)}
+        options={SORT_OPTIONS}
+        data-testid="marketplace-sort-select"
+      />
 
-      {/* Category */}
-      <div>
-        <label className="text-comqute-muted text-xs block mb-1">Category</label>
-        <select
-          value={filters.category || ''}
+      <FormSelect
+        label="Category"
+        value={filters.category || ''}
+        onChange={(e) =>
+          setFilters({
+            ...filters,
+            category: e.target.value ? (e.target.value as ModelCategory) : undefined,
+          })
+        }
+        options={CATEGORY_OPTIONS}
+        placeholder="All Categories"
+        data-testid="marketplace-category-select"
+      />
+
+      <FormSelect
+        label="Base Model"
+        value={filters.baseModel || ''}
+        onChange={(e) => setFilters({ ...filters, baseModel: e.target.value || undefined })}
+        options={BASE_MODEL_OPTIONS}
+        placeholder="All Base Models"
+        data-testid="marketplace-basemodel-select"
+      />
+
+      <FormSelect
+        label="Minimum Rating"
+        value={filters.minRating?.toString() || ''}
+        onChange={(e) =>
+          setFilters({
+            ...filters,
+            minRating: e.target.value ? parseFloat(e.target.value) : undefined,
+          })
+        }
+        options={RATING_OPTIONS}
+        placeholder="Any Rating"
+        data-testid="marketplace-rating-select"
+      />
+
+      <FormInput
+        label="Max Price (credits)"
+        type="number"
+        min={0}
+        value={filters.maxPrice || ''}
+        onChange={(e) =>
+          setFilters({
+            ...filters,
+            maxPrice: e.target.value ? parseInt(e.target.value) : undefined,
+          })
+        }
+        placeholder="e.g., 200"
+        data-testid="marketplace-maxprice-input"
+      />
+
+      <div className="space-y-2">
+        <FormCheckbox
+          label="Only Installed"
+          checked={filters.onlyInstalled || false}
           onChange={(e) =>
-            setFilters({
-              ...filters,
-              category: e.target.value ? (e.target.value as ModelCategory) : undefined,
-            })
+            setFilters({ ...filters, onlyInstalled: e.target.checked || undefined })
           }
-          className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-2 text-sm text-white"
-          data-testid="marketplace-category-select"
-        >
-          <option value="">All Categories</option>
-          {CATEGORIES.map(([value, label]) => (
-            <option key={value} value={value}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </div>
-
-      {/* Base Model */}
-      <div>
-        <label className="text-comqute-muted text-xs block mb-1">Base Model</label>
-        <select
-          value={filters.baseModel || ''}
-          onChange={(e) => setFilters({ ...filters, baseModel: e.target.value || undefined })}
-          className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-2 text-sm text-white"
-          data-testid="marketplace-basemodel-select"
-        >
-          <option value="">All Base Models</option>
-          <option value="SD 1.5">SD 1.5</option>
-          <option value="SDXL">SDXL</option>
-          <option value="Flux">Flux</option>
-        </select>
-      </div>
-
-      {/* Min Rating */}
-      <div>
-        <label className="text-comqute-muted text-xs block mb-1">Minimum Rating</label>
-        <select
-          value={filters.minRating || ''}
+          data-testid="marketplace-installed-checkbox"
+        />
+        <FormCheckbox
+          label="Verified Creators Only"
+          checked={filters.onlyVerifiedCreators || false}
           onChange={(e) =>
-            setFilters({
-              ...filters,
-              minRating: e.target.value ? parseFloat(e.target.value) : undefined,
-            })
+            setFilters({ ...filters, onlyVerifiedCreators: e.target.checked || undefined })
           }
-          className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-2 text-sm text-white"
-          data-testid="marketplace-rating-select"
-        >
-          <option value="">Any Rating</option>
-          <option value="4.5">4.5+ ⭐</option>
-          <option value="4.0">4.0+ ⭐</option>
-          <option value="3.5">3.5+ ⭐</option>
-          <option value="3.0">3.0+ ⭐</option>
-        </select>
-      </div>
-
-      {/* Max Price */}
-      <div>
-        <label className="text-comqute-muted text-xs block mb-1">Max Price (credits)</label>
-        <input
-          type="number"
-          min="0"
-          value={filters.maxPrice || ''}
-          onChange={(e) =>
-            setFilters({
-              ...filters,
-              maxPrice: e.target.value ? parseInt(e.target.value) : undefined,
-            })
-          }
-          placeholder="e.g., 200"
-          className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-2 text-sm text-white"
-          data-testid="marketplace-maxprice-input"
+          data-testid="marketplace-verified-checkbox"
         />
       </div>
 
-      {/* Checkboxes */}
-      <div className="space-y-2">
-        <label className="flex items-center gap-2 text-sm text-comqute-text cursor-pointer">
-          <input
-            type="checkbox"
-            checked={filters.onlyInstalled || false}
-            onChange={(e) =>
-              setFilters({ ...filters, onlyInstalled: e.target.checked || undefined })
-            }
-            className="rounded"
-            data-testid="marketplace-installed-checkbox"
-          />
-          Only Installed
-        </label>
-        <label className="flex items-center gap-2 text-sm text-comqute-text cursor-pointer">
-          <input
-            type="checkbox"
-            checked={filters.onlyVerifiedCreators || false}
-            onChange={(e) =>
-              setFilters({ ...filters, onlyVerifiedCreators: e.target.checked || undefined })
-            }
-            className="rounded"
-            data-testid="marketplace-verified-checkbox"
-          />
-          Verified Creators Only
-        </label>
-      </div>
-
-      {/* Reset */}
       <Button
         variant="ghost"
         className="w-full"
@@ -203,7 +175,7 @@ function FilterSidebar() {
       >
         Reset Filters
       </Button>
-    </div>
+    </FilterSidebarWrapper>
   );
 }
 
@@ -744,6 +716,12 @@ export function MarketplacePage() {
           />
         )}
       </AnimatePresence>
+
+      {/* Model Comparison — floating bar (CTA) + full comparison overlay.
+          Both self-hide based on the comparison store, so they live outside
+          the tab conditionals to keep the selection across tab switches. */}
+      <ComparisonBar />
+      <ComparisonTable />
     </div>
   );
 }
