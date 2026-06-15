@@ -3,13 +3,22 @@ import { useModelsStore, useConnectionStore } from '@/stores';
 export function BottomBar() {
   const { installedModels } = useModelsStore();
   const connectionStatus = useConnectionStore((s) => s.connectionStatus);
+  const connect = useConnectionStore((s) => s.connect);
 
   // Find active model
   const activeModel = installedModels.find((m) => m.isEnabled);
   const activeModelName = activeModel?.listing.name || 'No model';
 
   const isConnected = connectionStatus === 'connected';
+  const isReconnecting = connectionStatus === 'connecting' || connectionStatus === 'reconnecting';
+  const canReconnect = connectionStatus === 'disconnected' || connectionStatus === 'error';
   const appVersion = '1.0.0-beta';
+
+  const handleReconnect = () => {
+    void connect().catch(() => {
+      // Errors are surfaced via connectionStatus from the store
+    });
+  };
 
   return (
     <footer
@@ -37,6 +46,17 @@ export function BottomBar() {
           {isConnected ? 'Connected' : connectionStatus}
         </span>
         <span className="text-comqute-muted">to coordinator</span>
+        {(canReconnect || isReconnecting) && (
+          <button
+            type="button"
+            onClick={handleReconnect}
+            disabled={isReconnecting}
+            aria-label="Reconnect to coordinator"
+            className="ml-density-xs px-2 py-0.5 rounded border border-comqute-border bg-comqute-dark text-comqute-text font-mono text-xs hover:bg-comqute-border disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          >
+            {isReconnecting ? 'Reconnecting…' : 'Reconnect'}
+          </button>
+        )}
       </div>
 
       {/* Right side - Version */}
