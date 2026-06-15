@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AnimatePresence } from 'framer-motion';
 import { useOnboardingStore } from '@/stores';
 import { invoke } from '@/lib/tauri';
@@ -23,9 +23,43 @@ export function OnboardingWizard() {
   const setEngineInstalled = useOnboardingStore((s) => s.setEngineInstalled);
   const nextStep = useOnboardingStore((s) => s.nextStep);
   const hasAutoSkippedRef = useRef(false);
+  const [hasReconciled, setHasReconciled] = useState(false);
+
+  // Reconcile persisted engineInstalled flag with disk reality on mount.
+  // Why: the flag can drift from reality if sd.exe is deleted out-of-band
+  // (AV removal, manual cleanup, profile swap). Without this, auto-skip
+  // below would bypass engine-setup forever and the worker would fail on
+  // first inference with a cryptic missing-binary error.
+  useEffect(() => {
+    let cancelled = false;
+    const reconcile = async () => {
+      try {
+        const status = await invoke<EngineStatus>('check_engine_installed');
+        if (!cancelled) {
+          setEngineInstalled(status.installed);
+        }
+      } catch {
+        // If reconciliation fails (e.g. non-Tauri context), leave the
+        // persisted flag as-is; user can still navigate manually.
+      } finally {
+        if (!cancelled) {
+          setHasReconciled(true);
+        }
+      }
+    };
+    reconcile();
+    return () => {
+      cancelled = true;
+    };
+  }, [setEngineInstalled]);
 
   // Auto-skip engine-setup step if engine is already installed
   useEffect(() => {
+    // Wait for disk reconciliation before trusting the flag
+    if (!hasReconciled) {
+      return;
+    }
+
     // Only run when we're on the engine-setup step
     if (currentStep !== 'engine-setup') {
       hasAutoSkippedRef.current = false;
@@ -37,30 +71,11 @@ export function OnboardingWizard() {
       return;
     }
 
-    const checkAndSkipIfInstalled = async () => {
-      try {
-        // First check the persisted store state
-        if (engineInstalled) {
-          hasAutoSkippedRef.current = true;
-          nextStep();
-          return;
-        }
-
-        // If not in store, verify with Tauri backend
-        const status = await invoke<EngineStatus>('check_engine_installed');
-        if (status.installed) {
-          // Update store and skip
-          setEngineInstalled(true);
-          hasAutoSkippedRef.current = true;
-          nextStep();
-        }
-      } catch {
-        // On error, don't skip - let user handle engine setup manually
-      }
-    };
-
-    checkAndSkipIfInstalled();
-  }, [currentStep, engineInstalled, setEngineInstalled, nextStep]);
+    if (engineInstalled) {
+      hasAutoSkippedRef.current = true;
+      nextStep();
+    }
+  }, [currentStep, engineInstalled, nextStep, hasReconciled]);
 
   const renderStep = () => {
     switch (currentStep) {

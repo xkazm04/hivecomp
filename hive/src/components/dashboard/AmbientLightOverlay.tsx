@@ -46,6 +46,11 @@ const ambientConfig: Record<WorkerStatus, { gradient: string; animate?: boolean 
     gradient: 'from-orange-400/[0.03] via-orange-400/[0.015] to-transparent',
     animate: true,
   },
+  draining: {
+    // Amber pulse while draining gracefully
+    gradient: 'from-amber-400/[0.03] via-amber-400/[0.015] to-transparent',
+    animate: true,
+  },
 };
 
 /**

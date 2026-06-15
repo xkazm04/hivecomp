@@ -160,6 +160,7 @@ interface ReputationSlice {
   fetchAchievements: () => Promise<Achievement[]>;
   fetchRecentFeedback: () => Promise<JobFeedback[]>;
   fetchProfileShareUrl: () => Promise<string>;
+  setFeaturedAchievements: (ids: string[]) => Promise<string[]>;
 }
 
 // ============================================================================
@@ -380,6 +381,8 @@ interface RawAchievement {
   requirement: number;
   current_value: number;
   points: number;
+  rarity_percent: number | null;
+  is_rare: boolean;
 }
 
 interface RawJobFeedback {
@@ -412,6 +415,7 @@ interface RawPublicProfileSummary {
   specialization_models: string[];
   is_online: boolean;
   last_active_at: number | null;
+  featured_achievement_ids: string[];
 }
 
 function mapRawStats(raw: RawReputationStats): ReputationStats {
@@ -448,6 +452,8 @@ function mapRawAchievement(raw: RawAchievement): Achievement {
     requirement: raw.requirement,
     currentValue: raw.current_value,
     points: raw.points,
+    rarityPercent: raw.rarity_percent ?? null,
+    isRare: raw.is_rare ?? false,
   };
 }
 
@@ -761,6 +767,7 @@ export const useEarningsDomainStore = create<EarningsDomainState>()(
             specializationModels: profile.specialization_models,
             isOnline: profile.is_online,
             lastActiveAt: profile.last_active_at,
+            featuredAchievementIds: profile.featured_achievement_ids ?? [],
           };
           set({ publicProfile: mappedProfile, reputationIsLoading: false });
           return mappedProfile;
@@ -802,6 +809,21 @@ export const useEarningsDomainStore = create<EarningsDomainState>()(
           const url = await invoke<string>('get_profile_share_url');
           set({ profileShareUrl: url });
           return url;
+        } catch (error) {
+          set({ reputationErrorMessage: String(error) });
+          throw error;
+        }
+      },
+
+      setFeaturedAchievements: async (ids) => {
+        try {
+          const saved = await invoke<string[]>('set_featured_achievements', { ids });
+          set((state) => ({
+            publicProfile: state.publicProfile
+              ? { ...state.publicProfile, featuredAchievementIds: saved }
+              : state.publicProfile,
+          }));
+          return saved;
         } catch (error) {
           set({ reputationErrorMessage: String(error) });
           throw error;

@@ -12,6 +12,21 @@ const logger = createLogger('MarketplaceStore');
 // Coordinator API URL - in production this would come from config
 const COORDINATOR_URL = 'http://localhost:8000';
 
+// Default timeout for coordinator HTTP requests. Without this, a stalled or
+// mistyped coordinator URL leaves the marketplace stuck on a spinner forever.
+const REQUEST_TIMEOUT_MS = 15000;
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
+function describeFetchError(err: unknown, fallback: string): string {
+  if (isAbortError(err)) {
+    return `Request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. Check the coordinator URL and try again.`;
+  }
+  return err instanceof Error ? err.message : fallback;
+}
+
 interface MarketplaceState {
   // Data
   workers: MarketplaceWorker[];
@@ -88,7 +103,9 @@ export const useMarketplaceStore = create<MarketplaceState>()((set, get) => ({
       if (filters.onlyAvailable !== undefined)
         params.set('only_available', String(filters.onlyAvailable));
 
-      const response = await fetch(`${COORDINATOR_URL}/v1/marketplace/workers?${params}`);
+      const response = await fetch(`${COORDINATOR_URL}/v1/marketplace/workers?${params}`, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
 
       if (!response.ok) {
         throw new Error(`API error: ${response.status}`);
@@ -125,7 +142,7 @@ export const useMarketplaceStore = create<MarketplaceState>()((set, get) => ({
       logger.error('Failed to fetch marketplace workers:', error);
       set({
         isLoading: false,
-        error: error instanceof Error ? error.message : 'Failed to fetch workers',
+        error: describeFetchError(error, 'Failed to fetch workers'),
       });
     }
   },
@@ -134,7 +151,9 @@ export const useMarketplaceStore = create<MarketplaceState>()((set, get) => ({
     set({ isLoadingStats: true });
 
     try {
-      const response = await fetch(`${COORDINATOR_URL}/v1/marketplace/stats`);
+      const response = await fetch(`${COORDINATOR_URL}/v1/marketplace/stats`, {
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
 
       if (!response.ok) {
         throw new Error(`API error: ${response.status}`);

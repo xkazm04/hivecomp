@@ -240,6 +240,9 @@ function mapRawSettings(raw: RawLeaderboardSettings): LeaderboardSettings {
 interface LeaderboardState {
   // Current view settings
   currentPeriod: LeaderboardPeriod;
+  // Team rankings have an independent period so switching team-tab filters
+  // doesn't lie about which period the highlighted pill belongs to.
+  currentTeamPeriod: LeaderboardPeriod;
   currentCategory: LeaderboardCategory;
   currentPage: number;
   pageSize: number;
@@ -456,8 +459,9 @@ function generateMockTeamLeaderboardData(
 }
 
 function generateMockContributionHistory(days: number): ContributionHistory {
-  const dailyHistory: ContributionHistoryEntry[] = Array.from({ length: days }, (_, i) => {
-    const date = Date.now() - (days - i - 1) * 24 * 60 * 60 * 1000;
+  const safeDays = Math.max(0, Math.floor(days));
+  const dailyHistory: ContributionHistoryEntry[] = Array.from({ length: safeDays }, (_, i) => {
+    const date = Date.now() - (safeDays - i - 1) * 24 * 60 * 60 * 1000;
     const baseImages = 500 + Math.random() * 500;
     return {
       date,
@@ -474,9 +478,13 @@ function generateMockContributionHistory(days: number): ContributionHistory {
   const totalEarnings = dailyHistory.reduce((sum, d) => sum + d.earnings, 0);
   const totalHours = dailyHistory.reduce((sum, d) => sum + d.computeHours, 0);
 
-  const bestDay = dailyHistory.reduce((best, d) =>
-    d.imagesProcessed > best.imagesProcessed ? d : best
-  );
+  // Use a sentinel best-day when dailyHistory is empty — reducing an empty array
+  // without an initial value throws "Reduce of empty array with no initial value",
+  // which crashes the history chart for new workers (their most common state).
+  const bestDay =
+    dailyHistory.length > 0
+      ? dailyHistory.reduce((best, d) => (d.imagesProcessed > best.imagesProcessed ? d : best))
+      : { date: Date.now(), imagesProcessed: 0 };
 
   return {
     dailyHistory,
@@ -571,6 +579,7 @@ export const useLeaderboardStore = create<LeaderboardState>()(
     (set, get) => ({
       // Initial state
       currentPeriod: 'week',
+      currentTeamPeriod: 'week',
       currentCategory: 'contributions',
       currentPage: 1,
       pageSize: 50,
@@ -638,6 +647,20 @@ export const useLeaderboardStore = create<LeaderboardState>()(
       updateSettings: async (newSettings) => {
         const currentSettings = get().settings;
         const updatedSettings = { ...currentSettings, ...newSettings };
+
+        // Capture per-field originals + the values we're about to apply.
+        // On revert we only touch fields whose current value still equals
+        // what we optimistically set — so a concurrent edit (whether from
+        // another updateSettings call or a direct setter) is preserved
+        // instead of being silently overwritten by a stale snapshot.
+        const inFlightKeys = Object.keys(newSettings) as Array<keyof LeaderboardSettings>;
+        const originalValues = {} as Pick<LeaderboardSettings, keyof LeaderboardSettings>;
+        const optimisticValues = {} as Pick<LeaderboardSettings, keyof LeaderboardSettings>;
+        for (const key of inFlightKeys) {
+          (originalValues[key] as LeaderboardSettings[typeof key]) = currentSettings[key];
+          (optimisticValues[key] as LeaderboardSettings[typeof key]) = updatedSettings[key];
+        }
+
         set({ settings: updatedSettings });
 
         try {
@@ -652,8 +675,15 @@ export const useLeaderboardStore = create<LeaderboardState>()(
             },
           });
         } catch (error) {
-          // Revert on error
-          set({ settings: currentSettings, errorMessage: String(error) });
+          set((state) => {
+            const reverted = { ...state.settings };
+            for (const key of inFlightKeys) {
+              if (reverted[key] === optimisticValues[key]) {
+                (reverted[key] as LeaderboardSettings[typeof key]) = originalValues[key];
+              }
+            }
+            return { settings: reverted, errorMessage: String(error) };
+          });
           throw error;
         }
       },
@@ -718,10 +748,13 @@ export const useLeaderboardStore = create<LeaderboardState>()(
 
       fetchTeamLeaderboard: async (period, page) => {
         const state = get();
-        const usePeriod = period ?? state.currentPeriod;
+        const usePeriod = period ?? state.currentTeamPeriod;
         const usePage = page ?? 1;
 
-        set({ teamFetchStatus: 'loading' });
+        // Track team-period independently so the highlighted pill always
+        // matches the data being fetched, even if the individual tab
+        // changed period.
+        set({ teamFetchStatus: 'loading', currentTeamPeriod: usePeriod });
 
         try {
           let data: TeamLeaderboardData;
@@ -860,6 +893,7 @@ export const useLeaderboardStore = create<LeaderboardState>()(
       reset: () => {
         set({
           currentPeriod: 'week',
+          currentTeamPeriod: 'week',
           currentCategory: 'contributions',
           currentPage: 1,
           leaderboardData: null,
@@ -883,6 +917,7 @@ export const useLeaderboardStore = create<LeaderboardState>()(
       partialize: (state) => ({
         settings: state.settings,
         currentPeriod: state.currentPeriod,
+        currentTeamPeriod: state.currentTeamPeriod,
         currentCategory: state.currentCategory,
       }),
     }

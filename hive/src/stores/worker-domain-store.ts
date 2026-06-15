@@ -31,6 +31,8 @@ import {
 } from '@/types/worker';
 import { isDefined } from '@/lib/type-guards';
 import { createLogger } from '@/lib/logger';
+import { safeWriteJsonArray } from '@/lib/safe-storage';
+import { nextActivitySeq } from '@/stores/activity-store';
 
 const logger = createLogger('WorkerDomainStore');
 
@@ -905,16 +907,19 @@ export const useWorkerDomainStore = create<WorkerDomainState>()(
       maxItems: 50,
 
       addActivity: (activity) =>
-        set((state) => ({
-          activities: [
-            {
-              id: `${Date.now()}-${Math.random().toString(36).substr(2, 9)}`,
-              timestamp: Date.now(),
-              ...activity,
-            },
-            ...state.activities,
-          ].slice(0, state.maxItems),
-        })),
+        set((state) => {
+          const seq = nextActivitySeq();
+          const next: ActivityItem = {
+            id: `${Date.now()}-${seq}-${Math.random().toString(36).slice(2, 11)}`,
+            timestamp: Date.now(),
+            seq,
+            ...activity,
+          };
+          const sorted = [next, ...state.activities].sort((a, b) =>
+            b.timestamp !== a.timestamp ? b.timestamp - a.timestamp : b.seq - a.seq
+          );
+          return { activities: sorted.slice(0, state.maxItems) };
+        }),
 
       clearActivities: () => set({ activities: [] }),
 
@@ -966,8 +971,9 @@ export const useWorkerDomainStore = create<WorkerDomainState>()(
       benchmarkHistory: [],
 
       runBenchmark: async (gpuId: string) => {
-        const state = get();
-        if (state.benchmarkIsRunning) return;
+        // Guard against double-starting: avoids stacking intervals if a caller
+        // fires runBenchmark again before a prior run resolves.
+        if (get().benchmarkIsRunning) return;
 
         set({
           benchmarkIsRunning: true,
@@ -976,51 +982,59 @@ export const useWorkerDomainStore = create<WorkerDomainState>()(
           benchmarkProgress: { phase: 'preparing', progress: 5, message: 'Preparing benchmark...' },
         });
 
+        const progressSteps: BenchmarkProgress[] = [
+          { phase: 'preparing', progress: 10, message: 'Initializing GPU...' },
+          {
+            phase: 'testing_512',
+            progress: 25,
+            message: 'Testing 512x512 resolution...',
+            currentResolution: '512x512',
+          },
+          {
+            phase: 'testing_768',
+            progress: 50,
+            message: 'Testing 768x768 resolution...',
+            currentResolution: '768x768',
+          },
+          {
+            phase: 'testing_1024',
+            progress: 75,
+            message: 'Testing 1024x1024 resolution...',
+            currentResolution: '1024x1024',
+          },
+          { phase: 'analyzing', progress: 90, message: 'Analyzing results...' },
+        ];
+
+        let stepIndex = 0;
+        const progressInterval = setInterval(() => {
+          if (stepIndex < progressSteps.length) {
+            set({ benchmarkProgress: progressSteps[stepIndex] });
+            stepIndex++;
+          }
+        }, 800);
+
         try {
-          const progressSteps: BenchmarkProgress[] = [
-            { phase: 'preparing', progress: 10, message: 'Initializing GPU...' },
-            {
-              phase: 'testing_512',
-              progress: 25,
-              message: 'Testing 512x512 resolution...',
-              currentResolution: '512x512',
-            },
-            {
-              phase: 'testing_768',
-              progress: 50,
-              message: 'Testing 768x768 resolution...',
-              currentResolution: '768x768',
-            },
-            {
-              phase: 'testing_1024',
-              progress: 75,
-              message: 'Testing 1024x1024 resolution...',
-              currentResolution: '1024x1024',
-            },
-            { phase: 'analyzing', progress: 90, message: 'Analyzing results...' },
-          ];
-
-          let stepIndex = 0;
-          const progressInterval = setInterval(() => {
-            if (stepIndex < progressSteps.length) {
-              set({ benchmarkProgress: progressSteps[stepIndex] });
-              stepIndex++;
-            }
-          }, 800);
-
-          const result = await invoke<DetailedBenchmarkResult>('run_performance_benchmark', {
-            gpuId,
-          });
-
-          clearInterval(progressInterval);
+          let result: DetailedBenchmarkResult;
+          try {
+            result = await invoke<DetailedBenchmarkResult>('run_performance_benchmark', {
+              gpuId,
+            });
+          } finally {
+            // Always clear the progress interval — if invoke rejects this is
+            // the only path that prevents the timer leaking and stacking on
+            // retries (escalating re-renders / frozen dashboard).
+            clearInterval(progressInterval);
+          }
 
           const history = get().benchmarkHistory;
           const newHistory = [result, ...history].slice(0, 10);
-          localStorage.setItem(BENCHMARK_HISTORY_KEY, JSON.stringify(newHistory));
+          // Mirror whatever actually persisted into state so the in-memory
+          // list never claims more entries than disk holds after a quota trim.
+          const persisted = safeWriteJsonArray(BENCHMARK_HISTORY_KEY, newHistory) ?? newHistory;
 
           set({
             currentBenchmarkResult: result,
-            benchmarkHistory: newHistory,
+            benchmarkHistory: persisted,
             benchmarkProgress: { phase: 'complete', progress: 100, message: 'Benchmark complete!' },
             benchmarkIsRunning: false,
           });

@@ -72,25 +72,35 @@ export const MODEL_TEST_OVERRIDES: Record<string, Partial<TestConfig>> = {
   'flux-schnell': { width: 1024, height: 1024, steps: 4 },
   'flux-dev': { width: 1024, height: 1024, steps: 8 },
   'flux-2-dev': { width: 1024, height: 1024, steps: 8 },
+  'sd35-large-turbo': { steps: 4 },
 };
 
 export const getTestConfigForModel = (mode: TestMode, modelType: string): TestConfig => {
   const baseConfig = TEST_CONFIGS[mode];
-  if (mode === 'quick' && MODEL_TEST_OVERRIDES[modelType]) {
-    return { ...baseConfig, ...MODEL_TEST_OVERRIDES[modelType] };
+  const overrides = MODEL_TEST_OVERRIDES[modelType];
+  if (!overrides) return baseConfig;
+
+  if (mode === 'quick') {
+    // Quick mode: apply all overrides (resolution + steps)
+    return { ...baseConfig, ...overrides };
+  }
+  // HD mode: only apply step overrides (keep HD resolution)
+  // Distilled models like Flux Schnell (4 steps) or SD3.5 Turbo (4 steps)
+  // don't benefit from extra steps — it just wastes time
+  if (overrides.steps) {
+    return { ...baseConfig, steps: overrides.steps };
   }
   return baseConfig;
 };
 
 // Hardcoded market averages (images per minute)
 export const MARKET_BENCHMARKS: Record<string, number> = {
-  'sd-1.5-fp16': 12.5,
-  'sdxl-turbo-fp16': 8.2,
-  'sdxl-base-1.0': 3.5,
+  'sd35-medium': 3.0,
+  'sd35-large-q8': 1.5,
+  'sd35-large-turbo-q8': 6.0,
   'flux-schnell-q8': 2.8,
   'flux-dev-q8': 1.2,
-  'fibo-fp16': 4.5,
-  'flux-2-dev': 0.8,
+  'flux-2-dev-q4': 0.8,
 };
 
 export interface ModelRowProps {

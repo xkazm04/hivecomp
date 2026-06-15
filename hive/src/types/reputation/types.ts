@@ -33,6 +33,10 @@ export interface Achievement {
   currentValue: number;
   /** Points awarded for this achievement */
   points: number;
+  /** Network rarity: % of active workers holding this badge (0-100). Null if not yet computed. */
+  rarityPercent: number | null;
+  /** True when fewer than 5% of workers hold this badge. */
+  isRare: boolean;
 }
 
 /** Reputation tier unlocking job access */
@@ -106,7 +110,16 @@ export interface PublicProfileSummary {
   specializationModels: string[];
   isOnline: boolean;
   lastActiveAt: number | null;
+  /** Achievement IDs pinned to the top of the public profile (ordered, max 5).
+   *  Backend pre-fills via rarity-based auto-suggest when the worker hasn't pinned any. */
+  featuredAchievementIds: string[];
 }
+
+/** Maximum number of achievements a worker can pin to their public profile. */
+export const MAX_FEATURED_ACHIEVEMENTS = 5;
+
+/** Rarity threshold below which an achievement is flagged "rare". */
+export const RARE_ACHIEVEMENT_THRESHOLD_PERCENT = 5;
 
 /** Status of reputation data fetch */
 export type ReputationFetchStatus = 'idle' | 'loading' | 'success' | 'error';

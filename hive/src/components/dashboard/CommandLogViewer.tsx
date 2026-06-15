@@ -3,10 +3,23 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { invoke } from '@/lib/tauri';
+import { createLogger } from '@/lib/logger';
 import type { CommandLog, CommandLogFilter, CommandLogStats } from '@/types/debug';
+
+const log = createLogger('CommandLogViewer');
 
 interface CommandLogViewerProps {
   className?: string;
+}
+
+function toErrorMessage(err: unknown): string {
+  if (err instanceof Error) return err.message;
+  if (typeof err === 'string') return err;
+  try {
+    return JSON.stringify(err);
+  } catch {
+    return String(err);
+  }
 }
 
 export function CommandLogViewer({ className }: CommandLogViewerProps) {
@@ -19,34 +32,54 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
     onlyErrors: false,
   });
   const [searchTerm, setSearchTerm] = useState('');
+  const [debouncedSearchTerm, setDebouncedSearchTerm] = useState('');
   const [selectedLog, setSelectedLog] = useState<CommandLog | null>(null);
+  const [logsError, setLogsError] = useState<string | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
+  // Debounce search input to avoid a request storm while the user is typing.
+  useEffect(() => {
+    const handle = setTimeout(() => setDebouncedSearchTerm(searchTerm), 200);
+    return () => clearTimeout(handle);
+  }, [searchTerm]);
 
   const fetchLogs = useCallback(async () => {
     try {
       setIsLoading(true);
+      setLogsError(null);
       const appliedFilter: CommandLogFilter = {
         ...filter,
-        commandName: searchTerm || undefined,
+        commandName: debouncedSearchTerm || undefined,
       };
       const result = await invoke<CommandLog[]>('get_command_history', {
         filter: appliedFilter,
       });
       setLogs(result);
-    } catch {
-      // Error handled silently - logs unavailable
+    } catch (err) {
+      log.error('get_command_history failed', err);
+      setLogs([]);
+      setLogsError(toErrorMessage(err));
     } finally {
       setIsLoading(false);
     }
-  }, [filter, searchTerm]);
+  }, [filter, debouncedSearchTerm]);
 
   const fetchStats = useCallback(async () => {
     try {
+      setStatsError(null);
       const result = await invoke<CommandLogStats>('get_command_stats');
       setStats(result);
-    } catch {
-      // Error handled silently - stats unavailable
+    } catch (err) {
+      log.error('get_command_stats failed', err);
+      setStats(null);
+      setStatsError(toErrorMessage(err));
     }
   }, []);
+
+  const retryAll = useCallback(() => {
+    fetchLogs();
+    fetchStats();
+  }, [fetchLogs, fetchStats]);
 
   const clearLogs = async () => {
     try {
@@ -54,16 +87,16 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
       setLogs([]);
       setStats(null);
       await fetchStats();
-    } catch {
-      // Error handled silently - clear failed
+    } catch (err) {
+      log.error('clear_command_history failed', err);
+      setLogsError(toErrorMessage(err));
     }
   };
 
   useEffect(() => {
     fetchLogs();
     fetchStats();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [fetchLogs, fetchStats]);
 
   useEffect(() => {
     if (autoRefresh) {
@@ -73,8 +106,7 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
       }, 2000);
       return () => clearInterval(interval);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoRefresh]);
+  }, [autoRefresh, fetchLogs, fetchStats]);
 
   const formatTimestamp = (ts: number) => {
     const date = new Date(ts);
@@ -134,6 +166,33 @@ export function CommandLogViewer({ className }: CommandLogViewerProps) {
       </CardHeader>
 
       <CardContent>
+        {/* Error Banner */}
+        {(logsError || statsError) && (
+          <div
+            className="mb-4 flex items-center justify-between gap-3 rounded-lg border border-red-800/60 bg-red-950/40 px-3 py-2"
+            role="alert"
+            data-testid="command-log-error-banner"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="text-red-300 text-fluid-sm font-medium">
+                Failed to load command logs
+              </div>
+              <div className="text-red-200/80 text-fluid-xs font-mono truncate">
+                {logsError ?? statsError}
+              </div>
+            </div>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={retryAll}
+              disabled={isLoading}
+              data-testid="command-log-retry-btn"
+            >
+              Retry
+            </Button>
+          </div>
+        )}
+
         {/* Stats Overview */}
         {stats && (
           <div className="grid grid-cols-4 gap-3 mb-4">

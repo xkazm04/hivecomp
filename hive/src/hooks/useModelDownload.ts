@@ -5,6 +5,31 @@ import { createLogger } from '@/lib/logger';
 
 const logger = createLogger('useModelDownload');
 
+// Shared dependency definitions (matches model-catalog.ts constants)
+const SHARED_DEPS = [
+  { id: 'clip_l', filename: 'clip_l.safetensors', subdirectory: 'shared', sizeBytes: 246_144_000 },
+  {
+    id: 'clip_g',
+    filename: 'clip_g.safetensors',
+    subdirectory: 'shared',
+    sizeBytes: 1_395_864_064,
+  },
+  {
+    id: 't5xxl',
+    filename: 't5xxl_fp8_e4m3fn.safetensors',
+    subdirectory: 'shared',
+    sizeBytes: 5_251_891_200,
+  },
+  { id: 'ae_vae', filename: 'ae.sft', subdirectory: 'shared', sizeBytes: 335_304_704 },
+] as const;
+
+export interface SharedDepStatus {
+  id: string;
+  filename: string;
+  sizeBytes: number;
+  exists: boolean;
+}
+
 export interface ModelFileInfo {
   id: string;
   filename: string;
@@ -43,10 +68,14 @@ export interface UseModelDownloadReturn {
   isDownloading: boolean;
   hasResumableDownloads: boolean;
   modelsDirectory: string;
+  sharedDepsStatus: SharedDepStatus[];
+  isDownloadingDeps: boolean;
   downloadModel: (modelId: string) => Promise<void>;
   /** Cancel a download. If deletePartial is true, removes partial file (no resume). Default keeps partial for resume. */
   cancelDownload: (modelId: string, deletePartial?: boolean) => Promise<void>;
   removeModel: (modelId: string) => Promise<void>;
+  /** Download all missing shared dependency files. */
+  downloadMissingDeps: () => Promise<void>;
   /** Clean up partial downloads. If modelId provided, only that model. If maxAgeSeconds provided, only older than that. */
   cleanupPartialDownloads: (modelId?: string, maxAgeSeconds?: number) => Promise<number>;
   refreshModelStates: () => Promise<void>;
@@ -58,6 +87,8 @@ export function useModelDownload(options: UseModelDownloadOptions = {}): UseMode
   const [modelStates, setModelStates] = useState<Record<string, ModelState>>({});
   const [isLoading, setIsLoading] = useState(true);
   const [modelsDirectory, setModelsDirectory] = useState<string>('');
+  const [sharedDepsStatus, setSharedDepsStatus] = useState<SharedDepStatus[]>([]);
+  const [isDownloadingDeps, setIsDownloadingDeps] = useState(false);
 
   // Use ref to store the latest callback without causing effect re-runs
   const onDownloadCompleteRef = useRef(onDownloadComplete);
@@ -103,6 +134,31 @@ export function useModelDownload(options: UseModelDownloadOptions = {}): UseMode
         }
       }
       setModelStates(states);
+
+      // Check shared dependency status
+      const depsStatus: SharedDepStatus[] = [];
+      for (const dep of SHARED_DEPS) {
+        try {
+          const depInfo = await invoke<ModelFileInfo>('check_dependency_exists', {
+            filename: dep.filename,
+            subdirectory: dep.subdirectory,
+          });
+          depsStatus.push({
+            id: dep.id,
+            filename: dep.filename,
+            sizeBytes: dep.sizeBytes,
+            exists: depInfo.exists,
+          });
+        } catch {
+          depsStatus.push({
+            id: dep.id,
+            filename: dep.filename,
+            sizeBytes: dep.sizeBytes,
+            exists: false,
+          });
+        }
+      }
+      setSharedDepsStatus(depsStatus);
     } catch (err) {
       logger.error('Failed to check installed models:', err);
       // Initialize all as available
@@ -111,6 +167,9 @@ export function useModelDownload(options: UseModelDownloadOptions = {}): UseMode
         states[model.id] = { downloadState: 'available' };
       }
       setModelStates(states);
+      setSharedDepsStatus(
+        SHARED_DEPS.map((d) => ({ id: d.id, filename: d.filename, sizeBytes: d.sizeBytes, exists: false }))
+      );
     } finally {
       setIsLoading(false);
     }
@@ -186,6 +245,31 @@ export function useModelDownload(options: UseModelDownloadOptions = {}): UseMode
     }));
 
     try {
+      // Download dependencies first (shared text encoders, VAE)
+      if (catalogModel.dependencies && catalogModel.dependencies.length > 0) {
+        for (const dep of catalogModel.dependencies) {
+          // Check if dependency already exists
+          const depInfo = await invoke<ModelFileInfo>('check_dependency_exists', {
+            filename: dep.filename,
+            subdirectory: dep.subdirectory,
+          });
+
+          if (!depInfo.exists) {
+            logger.info(`Downloading dependency: ${dep.filename} for ${modelId}`);
+            await invoke('download_model', {
+              modelId: `dep-${dep.id}`,
+              filename: dep.filename,
+              downloadUrl: dep.downloadUrl,
+              expectedSize: dep.sizeBytes,
+              subdirectory: dep.subdirectory,
+            });
+          } else {
+            logger.info(`Dependency already exists: ${dep.filename}`);
+          }
+        }
+      }
+
+      // Download the main model file
       await invoke('download_model', {
         modelId: catalogModel.id,
         filename: catalogModel.filename,
@@ -256,6 +340,36 @@ export function useModelDownload(options: UseModelDownloadOptions = {}): UseMode
     [checkInstalledModels]
   );
 
+  const downloadMissingDeps = useCallback(async () => {
+    const missing = sharedDepsStatus.filter((d) => !d.exists);
+    if (missing.length === 0) return;
+
+    setIsDownloadingDeps(true);
+    try {
+      // Find the full dep info from SHARED_DEPS (need downloadUrl)
+      const catalogDeps = MODEL_CATALOG.flatMap((m) => m.dependencies ?? []);
+      for (const dep of missing) {
+        const catalogDep = catalogDeps.find((d) => d.id === dep.id);
+        if (!catalogDep) continue;
+
+        logger.info(`Downloading missing shared dep: ${dep.filename}`);
+        await invoke('download_model', {
+          modelId: `dep-${dep.id}`,
+          filename: catalogDep.filename,
+          downloadUrl: catalogDep.downloadUrl,
+          expectedSize: catalogDep.sizeBytes,
+          subdirectory: catalogDep.subdirectory,
+        });
+      }
+      // Refresh to update status
+      await checkInstalledModels();
+    } catch (err) {
+      logger.error('Failed to download missing deps:', err);
+    } finally {
+      setIsDownloadingDeps(false);
+    }
+  }, [sharedDepsStatus, checkInstalledModels]);
+
   const hasInstalledModel = Object.values(modelStates).some((s) => s.downloadState === 'installed');
   const isDownloading = Object.values(modelStates).some((s) => s.downloadState === 'downloading');
   const hasResumableDownloads = Object.values(modelStates).some(
@@ -269,9 +383,12 @@ export function useModelDownload(options: UseModelDownloadOptions = {}): UseMode
     isDownloading,
     hasResumableDownloads,
     modelsDirectory,
+    sharedDepsStatus,
+    isDownloadingDeps,
     downloadModel,
     cancelDownload,
     removeModel,
+    downloadMissingDeps,
     cleanupPartialDownloads,
     refreshModelStates: checkInstalledModels,
   };

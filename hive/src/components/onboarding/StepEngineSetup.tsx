@@ -74,14 +74,10 @@ export function StepEngineSetup() {
     setEngineInstalledRef.current = setEngineInstalled;
   }, [setEngineInstalled]);
 
-  // Determine GPU vendor from detected GPU
-  const gpuVendor = detectedGpu?.name?.toLowerCase().includes('nvidia')
-    ? 'nvidia'
-    : detectedGpu?.name?.toLowerCase().includes('amd')
-      ? 'amd'
-      : detectedGpu?.name?.toLowerCase().includes('intel')
-        ? 'intel'
-        : null;
+  // Use the normalized vendor enum (nvidia/amd/intel/unknown) populated by
+  // StepGpuDetection. Sniffing the freeform name string silently misroutes
+  // hardware (e.g. an RTX card whose name is just "GeForce RTX 4090").
+  const gpuVendor = detectedGpu?.vendor ?? null;
 
   // Check if engine is already installed and get download info
   useEffect(() => {

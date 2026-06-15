@@ -63,6 +63,7 @@ import type { ConstraintViolationStatus } from '../constraints';
  * - `paused`: Worker is manually paused by user (is_paused must be true)
  * - `gaming`: Worker is paused for gaming mode (is_gaming_mode must be true)
  * - `constraintviolation`: Worker is paused due to temperature/GPU limit exceeded
+ * - `draining`: Worker rejects new jobs but finishes its in-flight one before going offline
  * - `disabled`: Worker is not running
  * - `error`: Worker encountered an error
  */
@@ -73,6 +74,7 @@ export type WorkerStatus =
   | 'paused'
   | 'gaming'
   | 'constraintviolation'
+  | 'draining'
   | 'disabled'
   | 'error';
 
@@ -223,6 +225,22 @@ export interface WorkerStateError {
 }
 
 /**
+ * Worker state when draining - no new jobs accepted, current job finishing.
+ * Has drainStartedAt and drainTimeoutSeconds for ETA computation.
+ */
+export interface WorkerStateDraining {
+  status: 'draining';
+  currentJob: CurrentJob | null;
+  isPaused: boolean;
+  isGamingMode: false;
+  gamingModeExpiresAt: null;
+  imagesGeneratedToday: number;
+  activeTimeTodaySeconds: number;
+  lastError: null;
+  constraintViolation: null;
+}
+
+/**
  * Worker state when initializing - frontend-only state during app startup.
  */
 export interface WorkerStateInitializing {
@@ -274,6 +292,7 @@ export type WorkerStateUnion =
   | WorkerStatePaused
   | WorkerStateGaming
   | WorkerStateConstraintViolation
+  | WorkerStateDraining
   | WorkerStateDisabled
   | WorkerStateError
   | WorkerStateInitializing;

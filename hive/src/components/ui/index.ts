@@ -79,3 +79,9 @@ export {
   createDefaultGpuDevice,
 } from './GpuDetectionFailureModal';
 export type { GpuDetectionFailureModalProps } from './GpuDetectionFailureModal';
+
+export { GpuInfoCard } from './GpuInfoCard';
+export type { GpuInfoCardProps } from './GpuInfoCard';
+
+export { ModelTable } from './ModelTable';
+export type { ModelTableProps, ModelTableColumn } from './ModelTable';

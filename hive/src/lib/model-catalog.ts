@@ -2,13 +2,20 @@
 // These values will be dynamic from coordinator API in the future
 
 export type ModelType =
-  | 'sd-1.5'
-  | 'sdxl-turbo'
-  | 'sdxl-base'
+  | 'sd35-medium'
+  | 'sd35-large'
+  | 'sd35-large-turbo'
   | 'flux-schnell'
   | 'flux-dev'
-  | 'fibo'
   | 'flux-2-dev';
+
+export interface ModelDependency {
+  id: string; // e.g. "clip_l"
+  filename: string; // e.g. "clip_l.safetensors"
+  downloadUrl: string;
+  sizeBytes: number;
+  subdirectory: string; // e.g. "shared" -- stored in models/shared/
+}
 
 export interface ModelInfo {
   id: string;
@@ -28,62 +35,130 @@ export interface ModelInfo {
   downloadUrl: string; // HuggingFace or other URL
   checksum?: string; // SHA256 checksum for verification
   requiresManualDownload?: boolean; // True for gated models requiring HuggingFace login
+  // Dependency files (text encoders, VAE) auto-downloaded to models/shared/
+  dependencies?: ModelDependency[];
+  // sd.cpp flag selection: true = --diffusion-model, false/undefined = -m
+  useDiffusionModelFlag?: boolean;
+  // Add --clip-on-cpu to reduce VRAM usage
+  clipOnCpu?: boolean;
 }
 
+// ---------------------------------------------------------------------------
+// Shared dependency definitions (downloaded once, reused across models)
+// ---------------------------------------------------------------------------
+
+const COMFY_ORG_BASE =
+  'https://huggingface.co/Comfy-Org/stable-diffusion-3.5-fp8/resolve/main/text_encoders';
+
+const CLIP_L_DEP: ModelDependency = {
+  id: 'clip_l',
+  filename: 'clip_l.safetensors',
+  downloadUrl: `${COMFY_ORG_BASE}/clip_l.safetensors`,
+  sizeBytes: 246_144_000, // ~235 MB
+  subdirectory: 'shared',
+};
+
+const CLIP_G_DEP: ModelDependency = {
+  id: 'clip_g',
+  filename: 'clip_g.safetensors',
+  downloadUrl: `${COMFY_ORG_BASE}/clip_g.safetensors`,
+  sizeBytes: 1_395_864_064, // ~1.3 GB
+  subdirectory: 'shared',
+};
+
+const T5XXL_DEP: ModelDependency = {
+  id: 't5xxl',
+  filename: 't5xxl_fp8_e4m3fn.safetensors',
+  downloadUrl: `${COMFY_ORG_BASE}/t5xxl_fp8_e4m3fn.safetensors`,
+  sizeBytes: 5_251_891_200, // ~4.89 GB
+  subdirectory: 'shared',
+};
+
+const AE_VAE_DEP: ModelDependency = {
+  id: 'ae_vae',
+  filename: 'ae.sft',
+  downloadUrl:
+    'https://huggingface.co/Madespace/vae/resolve/main/ae.sft',
+  sizeBytes: 335_304_704, // ~320 MB
+  subdirectory: 'shared',
+};
+
+// SD 3.5 models share: clip_l + clip_g + t5xxl
+const SD35_DEPS: ModelDependency[] = [CLIP_L_DEP, CLIP_G_DEP, T5XXL_DEP];
+
+// Flux models share: clip_l + t5xxl + VAE (no clip_g)
+const FLUX_DEPS: ModelDependency[] = [CLIP_L_DEP, T5XXL_DEP, AE_VAE_DEP];
+
+// ---------------------------------------------------------------------------
+// Model catalog
+// ---------------------------------------------------------------------------
+
 export const MODEL_CATALOG: ModelInfo[] = [
+  // --- SD 3.5 Family ---
   {
-    id: 'sd-1.5-fp16',
-    name: 'Stable Diffusion 1.5',
-    type: 'sd-1.5',
-    description: 'Fast, lightweight, great for high volume',
-    minVramMb: 4096,
-    recommendedVramMb: 6144,
-    sizeGb: 2.0,
-    sizeBytes: 2_147_483_648,
-    pricePerImage: 0.001,
-    weeklyGenerations: 250000,
-    avgQueueTime: 2,
-    filename: 'v1-5-pruned-emaonly.safetensors',
+    id: 'sd35-medium',
+    name: 'SD 3.5 Medium',
+    type: 'sd35-medium',
+    description: 'Balanced quality and speed, great all-rounder',
+    minVramMb: 10240,
+    recommendedVramMb: 12288,
+    sizeGb: 5.1,
+    sizeBytes: 5_486_886_912,
+    pricePerImage: 0.004,
+    weeklyGenerations: 200000,
+    avgQueueTime: 4,
+    filename: 'sd3.5_medium.safetensors',
     downloadUrl:
-      'https://huggingface.co/runwayml/stable-diffusion-v1-5/resolve/main/v1-5-pruned-emaonly.safetensors',
+      'https://huggingface.co/frankjoshua/stable-diffusion-3.5-medium/resolve/main/sd3.5_medium.safetensors',
+    dependencies: SD35_DEPS,
+    useDiffusionModelFlag: false, // safetensors uses -m
+    clipOnCpu: true,
   },
   {
-    id: 'sdxl-turbo-fp16',
-    name: 'SDXL Turbo',
-    type: 'sdxl-turbo',
-    description: 'Fast SDXL, 4 steps, good quality',
-    minVramMb: 6144,
-    recommendedVramMb: 8192,
-    sizeGb: 6.9,
-    sizeBytes: 7_410_376_704,
-    pricePerImage: 0.003,
-    weeklyGenerations: 180000,
-    avgQueueTime: 3,
-    filename: 'sd_xl_turbo_1.0_fp16.safetensors',
+    id: 'sd35-large-q8',
+    name: 'SD 3.5 Large',
+    type: 'sd35-large',
+    description: 'High quality, 8.1B parameters',
+    minVramMb: 16384,
+    recommendedVramMb: 24576,
+    sizeGb: 8.8,
+    sizeBytes: 9_449_062_400,
+    pricePerImage: 0.008,
+    weeklyGenerations: 80000,
+    avgQueueTime: 10,
+    filename: 'sd3.5_large-Q8_0.gguf',
     downloadUrl:
-      'https://huggingface.co/stabilityai/sdxl-turbo/resolve/main/sd_xl_turbo_1.0_fp16.safetensors',
+      'https://huggingface.co/city96/stable-diffusion-3.5-large-gguf/resolve/main/sd3.5_large-Q8_0.gguf',
+    dependencies: SD35_DEPS,
+    useDiffusionModelFlag: true,
+    clipOnCpu: true,
   },
   {
-    id: 'sdxl-base-1.0',
-    name: 'SDXL Base 1.0',
-    type: 'sdxl-base',
-    description: 'High quality, industry standard',
-    minVramMb: 8192,
-    recommendedVramMb: 10240,
-    sizeGb: 6.9,
-    sizeBytes: 7_410_376_704,
-    pricePerImage: 0.005,
-    weeklyGenerations: 95000,
-    avgQueueTime: 8,
-    filename: 'sd_xl_base_1.0.safetensors',
+    id: 'sd35-large-turbo-q8',
+    name: 'SD 3.5 Large Turbo',
+    type: 'sd35-large-turbo',
+    description: 'Fast 4-step distilled, excellent quality',
+    minVramMb: 16384,
+    recommendedVramMb: 24576,
+    sizeGb: 8.8,
+    sizeBytes: 9_449_062_400,
+    pricePerImage: 0.006,
+    weeklyGenerations: 120000,
+    avgQueueTime: 5,
+    filename: 'sd3.5_large_turbo-Q8_0.gguf',
     downloadUrl:
-      'https://huggingface.co/stabilityai/stable-diffusion-xl-base-1.0/resolve/main/sd_xl_base_1.0.safetensors',
+      'https://huggingface.co/city96/stable-diffusion-3.5-large-turbo-gguf/resolve/main/sd3.5_large_turbo-Q8_0.gguf',
+    dependencies: SD35_DEPS,
+    useDiffusionModelFlag: true,
+    clipOnCpu: true,
   },
+
+  // --- Flux Family ---
   {
     id: 'flux-schnell-q8',
     name: 'Flux Schnell',
     type: 'flux-schnell',
-    description: 'Latest architecture, excellent quality',
+    description: 'Fast 4-step generation, excellent quality',
     minVramMb: 10240,
     recommendedVramMb: 12288,
     sizeGb: 11.9,
@@ -94,6 +169,9 @@ export const MODEL_CATALOG: ModelInfo[] = [
     filename: 'flux1-schnell-q8_0.gguf',
     downloadUrl:
       'https://huggingface.co/leejet/FLUX.1-schnell-gguf/resolve/main/flux1-schnell-q8_0.gguf',
+    dependencies: FLUX_DEPS,
+    useDiffusionModelFlag: true,
+    clipOnCpu: true,
   },
   {
     id: 'flux-dev-q8',
@@ -108,39 +186,33 @@ export const MODEL_CATALOG: ModelInfo[] = [
     weeklyGenerations: 28000,
     avgQueueTime: 12,
     filename: 'flux1-dev-q8_0.gguf',
-    downloadUrl: 'https://huggingface.co/leejet/FLUX.1-dev-gguf/resolve/main/flux1-dev-q8_0.gguf',
+    downloadUrl:
+      'https://huggingface.co/leejet/FLUX.1-dev-gguf/resolve/main/flux1-dev-q8_0.gguf',
+    dependencies: FLUX_DEPS,
+    useDiffusionModelFlag: true,
+    clipOnCpu: true,
   },
+
+  // --- FLUX.2 ---
   {
-    id: 'fibo-fp16',
-    name: 'FIBO',
-    type: 'fibo',
-    description: 'Fast image generation by Bria AI (manual download)',
-    minVramMb: 8192,
-    recommendedVramMb: 12288,
-    sizeGb: 6.5,
-    sizeBytes: 6_979_321_856,
-    pricePerImage: 0.006,
-    weeklyGenerations: 35000,
-    avgQueueTime: 6,
-    filename: 'fibo.safetensors',
-    downloadUrl: 'https://huggingface.co/briaai/FIBO',
-    requiresManualDownload: true,
-  },
-  {
-    id: 'flux-2-dev',
+    id: 'flux-2-dev-q4',
     name: 'FLUX.2-dev',
     type: 'flux-2-dev',
-    description: 'Latest FLUX architecture, exceptional quality (manual download)',
+    description: 'Latest FLUX architecture, exceptional quality',
     minVramMb: 16384,
     recommendedVramMb: 24576,
-    sizeGb: 23.8,
-    sizeBytes: 25_560_645_632,
+    sizeGb: 19.3,
+    sizeBytes: 20_724_940_800,
     pricePerImage: 0.025,
     weeklyGenerations: 15000,
     avgQueueTime: 18,
-    filename: 'flux2-dev.safetensors',
-    downloadUrl: 'https://huggingface.co/black-forest-labs/FLUX.2-dev',
-    requiresManualDownload: true,
+    filename: 'flux2-dev-Q4_K_S.gguf',
+    downloadUrl:
+      'https://huggingface.co/city96/FLUX.2-dev-gguf/resolve/main/flux2-dev-Q4_K_S.gguf',
+    // FLUX.2 uses Mistral LLM encoder (--llm flag) instead of CLIP/T5.
+    // Dependencies deferred until sd.cpp --llm support is verified.
+    useDiffusionModelFlag: true,
+    clipOnCpu: true,
   },
 ];
 

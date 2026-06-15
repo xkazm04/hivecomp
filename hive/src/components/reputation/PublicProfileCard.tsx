@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/Button';
 import { AchievementBadge } from './AchievementBadge';
 import { ReputationTierBadge } from './ReputationTierBadge';
 import { FeedbackList } from './FeedbackCard';
+import { FeaturedAchievementSlots, FEATURED_DRAG_MIME } from './FeaturedAchievementSlots';
 import { useReputationStore } from '@/stores';
 import { getTierConfig } from '@/types/reputation';
 import { cn } from '@/lib/cn';
@@ -15,12 +16,20 @@ const logger = createLogger('PublicProfileCard');
 
 interface PublicProfileCardProps {
   onClose?: () => void;
+  /** When true (default), the viewer can rearrange pins. Set false for read-only previews. */
+  editable?: boolean;
 }
 
-export function PublicProfileCard({ onClose }: PublicProfileCardProps) {
+export function PublicProfileCard({ onClose, editable = true }: PublicProfileCardProps) {
   const [copied, setCopied] = useState(false);
-  const { publicProfile, profileShareUrl, isLoading, fetchPublicProfile, fetchProfileShareUrl } =
-    useReputationStore();
+  const {
+    publicProfile,
+    profileShareUrl,
+    isLoading,
+    fetchPublicProfile,
+    fetchProfileShareUrl,
+    setFeaturedAchievements,
+  } = useReputationStore();
 
   // Fetch profile data on mount
   useEffect(() => {
@@ -77,6 +86,23 @@ export function PublicProfileCard({ onClose }: PublicProfileCardProps) {
 
   const tierConfig = getTierConfig(publicProfile.stats.tier);
   const unlockedAchievements = publicProfile.achievements.filter((a) => a.unlocked);
+  const featuredIds = publicProfile.featuredAchievementIds ?? [];
+  const featuredIdSet = new Set(featuredIds);
+
+  const handleFeaturedChange = async (ids: string[]) => {
+    try {
+      await setFeaturedAchievements(ids);
+    } catch (err) {
+      logger.error('Failed to save featured achievements:', err);
+    }
+  };
+
+  // Drag start handler for badges in the secondary grid — same MIME as slots
+  // so they can be dropped directly into a featured slot to pin.
+  const handleBadgeDragStart = (id: string) => (e: React.DragEvent<HTMLDivElement>) => {
+    e.dataTransfer.setData(FEATURED_DRAG_MIME, id);
+    e.dataTransfer.effectAllowed = 'copy';
+  };
 
   return (
     <Card className="w-full max-w-md overflow-hidden" data-testid="public-profile-card">
@@ -147,6 +173,18 @@ export function PublicProfileCard({ onClose }: PublicProfileCardProps) {
           </div>
         </div>
 
+        {/* Featured achievements (pin row) */}
+        {unlockedAchievements.length > 0 && (
+          <div className="mb-4">
+            <FeaturedAchievementSlots
+              unlockedAchievements={unlockedAchievements}
+              featuredIds={featuredIds}
+              editable={editable}
+              onChange={handleFeaturedChange}
+            />
+          </div>
+        )}
+
         {/* Stats row */}
         <div className="grid grid-cols-4 gap-2 mb-4 p-3 rounded-lg bg-comqute-surface/50 border border-comqute-border">
           <div className="text-center">
@@ -211,11 +249,18 @@ export function PublicProfileCard({ onClose }: PublicProfileCardProps) {
         {unlockedAchievements.length > 0 && (
           <div className="mb-4">
             <div className="text-xs font-medium text-gray-400 mb-2">
-              Achievements ({unlockedAchievements.length})
+              All Achievements ({unlockedAchievements.length})
             </div>
             <div className="flex flex-wrap gap-2">
               {unlockedAchievements.slice(0, 8).map((achievement) => (
-                <AchievementBadge key={achievement.id} achievement={achievement} size="sm" />
+                <AchievementBadge
+                  key={achievement.id}
+                  achievement={achievement}
+                  size="sm"
+                  isPinned={featuredIdSet.has(achievement.id)}
+                  draggable={editable}
+                  onDragStart={handleBadgeDragStart(achievement.id)}
+                />
               ))}
               {unlockedAchievements.length > 8 && (
                 <div className="w-10 h-10 rounded-full bg-comqute-surface border border-comqute-border flex items-center justify-center text-xs text-gray-400">

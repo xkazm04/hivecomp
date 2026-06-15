@@ -124,6 +124,27 @@ const StatusIcons: Record<WorkerStatus, (className: string) => ReactNode> = {
       <circle cx="10" cy="8" r="1" fill="currentColor" />
     </svg>
   ),
+  // Hourglass / draining icon
+  draining: (className: string) => (
+    <svg className={className} viewBox="0 0 16 16" fill="none" aria-hidden="true">
+      <circle
+        cx="8"
+        cy="8"
+        r="7"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        fill="currentColor"
+        fillOpacity="0.2"
+      />
+      <path
+        d="M5 4h6M5 12h6M5 4c0 2 3 3 3 4s-3 2-3 4M11 4c0 2-3 3-3 4s3 2 3 4"
+        stroke="currentColor"
+        strokeWidth="1.2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  ),
   // Thermometer/limit icon - constraint violation
   constraintviolation: (className: string) => (
     <svg className={className} viewBox="0 0 16 16" fill="none" aria-hidden="true">
@@ -204,6 +225,15 @@ const statusConfig: Record<WorkerStatus, StatusConfigItem> = {
     breathe: false,
     ariaLabel:
       'Status: Constraint Violation - Worker is paused due to temperature or utilization limits',
+  },
+  draining: {
+    color: 'bg-amber-400',
+    textColor: 'text-amber-400',
+    label: 'Draining',
+    animate: true,
+    breathe: false,
+    ariaLabel:
+      'Status: Draining - Worker is finishing its current job and will then go offline',
   },
   disabled: {
     color: 'bg-status-offline',

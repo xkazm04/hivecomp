@@ -7,14 +7,34 @@
 import type { WorkerReputationTier, ReputationTierConfig } from './types';
 import { REPUTATION_TIERS } from './constants';
 
-/** Get tier config by score */
+/** Get tier config by score.
+ *
+ * The DB column `Worker.reputation_score` is an unbounded Integer — only one
+ * migration path post-hoc clamps to 1000. If a value above the top tier's
+ * maxScore ever flows through (e.g. an Elite worker briefly at 1001), the
+ * naive range scan misses every tier and the original fallback returned the
+ * lowest tier (Newcomer) — visually downgrading an elite worker.
+ *
+ * Behaviour:
+ *   score < lowest.minScore → lowest tier (Newcomer)
+ *   score > highest.maxScore → highest tier (Elite)
+ *   otherwise → matching tier
+ */
 export function getTierByScore(score: number): ReputationTierConfig {
+  if (!Number.isFinite(score) || score <= REPUTATION_TIERS[0].minScore) {
+    return REPUTATION_TIERS[0];
+  }
+  const top = REPUTATION_TIERS[REPUTATION_TIERS.length - 1];
+  if (score >= top.maxScore) {
+    return top;
+  }
   for (const tier of REPUTATION_TIERS) {
     if (score >= tier.minScore && score <= tier.maxScore) {
       return tier;
     }
   }
-  return REPUTATION_TIERS[0];
+  // Unreachable given monotonic tier ranges, but keep a safe fallback.
+  return top;
 }
 
 /** Get tier config by tier name */

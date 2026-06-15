@@ -15,6 +15,9 @@ interface ModelPricingSettingsProps {
   isLoading?: boolean;
 }
 
+const CREATOR_MIN_SHARE = 30;
+const WORKER_MIN_SHARE = 5;
+
 export function ModelPricingSettings({ model, onSave, isLoading }: ModelPricingSettingsProps) {
   const [pricing, setPricing] = useState<MarketplaceModelPricing>(model.pricing);
   const [hasChanges, setHasChanges] = useState(false);
@@ -33,6 +36,13 @@ export function ModelPricingSettings({ model, onSave, isLoading }: ModelPricingS
     }
   }, [model.pricing]);
 
+  // platformFee is the source of truth for the fixed-share carved off the top.
+  // creatorMax is the largest creator share that still leaves WORKER_MIN_SHARE for the worker.
+  // If the model's platformFee is so high that no valid split exists, creatorMax < CREATOR_MIN_SHARE
+  // and the UI surfaces an unrecoverable-state error instead of silently building an invalid pricing object.
+  const creatorMax = 100 - WORKER_MIN_SHARE - pricing.platformFee;
+  const canRebalance = creatorMax >= CREATOR_MIN_SHARE;
+
   const updatePricing = useCallback((updates: Partial<MarketplaceModelPricing>) => {
     setPricing((prev) => {
       const newPricing = { ...prev, ...updates };
@@ -40,6 +50,19 @@ export function ModelPricingSettings({ model, onSave, isLoading }: ModelPricingS
     });
     setHasChanges(true);
   }, []);
+
+  const setCreatorShare = useCallback(
+    (rawCreator: number) => {
+      if (!canRebalance) return;
+      const clampedCreator = Math.min(creatorMax, Math.max(CREATOR_MIN_SHARE, rawCreator));
+      const derivedWorker = 100 - clampedCreator - pricing.platformFee;
+      updatePricing({
+        creatorRevenueShare: clampedCreator,
+        workerRevenueShare: derivedWorker,
+      });
+    },
+    [canRebalance, creatorMax, pricing.platformFee, updatePricing]
+  );
 
   const validatePricing = useCallback(() => {
     const newErrors: Record<string, string> = {};
@@ -51,21 +74,25 @@ export function ModelPricingSettings({ model, onSave, isLoading }: ModelPricingS
       newErrors.price = `Price cannot exceed ${pricing.maxPrice} credits`;
     }
 
-    const totalShares =
-      pricing.creatorRevenueShare + pricing.workerRevenueShare + pricing.platformFee;
-    if (totalShares !== 100) {
-      newErrors.shares = 'Revenue shares must sum to 100%';
-    }
-    if (pricing.creatorRevenueShare < 30) {
-      newErrors.creator = 'Creator share must be at least 30%';
-    }
-    if (pricing.workerRevenueShare < 5) {
-      newErrors.worker = 'Worker share must be at least 5%';
+    if (!canRebalance) {
+      newErrors.shares = `Platform fee (${pricing.platformFee}%) leaves no room for a valid creator/worker split. Contact support.`;
+    } else {
+      const totalShares =
+        pricing.creatorRevenueShare + pricing.workerRevenueShare + pricing.platformFee;
+      if (totalShares !== 100) {
+        newErrors.shares = `Revenue shares must sum to 100% (got ${totalShares}%)`;
+      }
+      if (pricing.creatorRevenueShare < CREATOR_MIN_SHARE) {
+        newErrors.creator = `Creator share must be at least ${CREATOR_MIN_SHARE}%`;
+      }
+      if (pricing.workerRevenueShare < WORKER_MIN_SHARE) {
+        newErrors.worker = `Worker share must be at least ${WORKER_MIN_SHARE}%`;
+      }
     }
 
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
-  }, [pricing]);
+  }, [pricing, canRebalance]);
 
   const handleSave = async () => {
     if (!validatePricing()) return;
@@ -173,7 +200,7 @@ export function ModelPricingSettings({ model, onSave, isLoading }: ModelPricingS
         </CardHeader>
         <CardContent>
           <div className="space-y-6">
-            {/* Creator Share */}
+            {/* Creator Share — single source of truth. Worker is derived to keep the sum at 100%. */}
             <div>
               <div className="flex justify-between text-sm mb-2">
                 <label className="text-comqute-text">Your Share (Creator)</label>
@@ -184,46 +211,36 @@ export function ModelPricingSettings({ model, onSave, isLoading }: ModelPricingS
               <input
                 type="range"
                 value={pricing.creatorRevenueShare}
-                onChange={(e) => {
-                  const newCreatorShare = parseInt(e.target.value);
-                  const remaining = 100 - newCreatorShare - pricing.platformFee;
-                  updatePricing({
-                    creatorRevenueShare: newCreatorShare,
-                    workerRevenueShare: Math.max(5, remaining),
-                  });
-                }}
-                min={30}
-                max={85}
+                onChange={(e) => setCreatorShare(parseInt(e.target.value))}
+                min={CREATOR_MIN_SHARE}
+                max={canRebalance ? creatorMax : CREATOR_MIN_SHARE}
+                disabled={!canRebalance}
                 className="w-full"
                 data-testid="pricing-creator-share-slider"
               />
               {errors.creator && <p className={errorStyles}>{errors.creator}</p>}
             </div>
 
-            {/* Worker Share */}
+            {/* Worker Share (derived, read-only) */}
             <div>
               <div className="flex justify-between text-sm mb-2">
-                <label className="text-comqute-text">Worker Share</label>
+                <label className="text-comqute-text">Worker Share (derived)</label>
                 <span className="text-comqute-cyan font-mono font-bold">
                   {pricing.workerRevenueShare}%
                 </span>
               </div>
-              <input
-                type="range"
-                value={pricing.workerRevenueShare}
-                onChange={(e) => {
-                  const newWorkerShare = parseInt(e.target.value);
-                  const remaining = 100 - newWorkerShare - pricing.platformFee;
-                  updatePricing({
-                    workerRevenueShare: newWorkerShare,
-                    creatorRevenueShare: Math.max(30, remaining),
-                  });
-                }}
-                min={5}
-                max={55}
-                className="w-full"
-                data-testid="pricing-worker-share-slider"
-              />
+              <div
+                className="h-2 rounded-full bg-comqute-darker overflow-hidden"
+                data-testid="pricing-worker-share-readonly"
+              >
+                <div
+                  className="h-full bg-comqute-cyan transition-all"
+                  style={{ width: `${pricing.workerRevenueShare}%` }}
+                />
+              </div>
+              <p className="text-xs text-comqute-muted mt-1">
+                Worker share = 100% − creator − platform fee. Adjust creator share to change this.
+              </p>
               {errors.worker && <p className={errorStyles}>{errors.worker}</p>}
             </div>
 

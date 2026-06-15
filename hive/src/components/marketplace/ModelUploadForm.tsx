@@ -19,6 +19,29 @@ interface ModelUploadFormProps {
 const CATEGORIES = Object.entries(MODEL_CATEGORY_LABELS) as [ModelCategory, string][];
 const BASE_MODELS = ['SD 1.5', 'SDXL', 'Flux', 'Other'];
 
+const PLATFORM_FEE_PERCENT = 10;
+const CREATOR_MIN_SHARE = 30;
+const WORKER_MIN_SHARE = 5;
+// Largest creator share that still leaves WORKER_MIN_SHARE for the worker after the platform fee.
+const CREATOR_MAX_SHARE = 100 - WORKER_MIN_SHARE - PLATFORM_FEE_PERCENT;
+
+/**
+ * Parse a numeric input value safely.
+ *
+ * - Empty string → 0 (the field is being cleared)
+ * - Non-numeric paste (parseInt → NaN) → keep the previous value, so we never
+ *   silently snap to 0 with no error feedback
+ * - Negative number → clamp to 0, so a transient typed "-1024" never renders
+ *   nonsense like "$-0.5000" and never sneaks past validation as state
+ *   corruption
+ */
+function parseNonNegativeInt(raw: string, prev: number): number {
+  if (raw === '') return 0;
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed)) return prev;
+  return Math.max(0, parsed);
+}
+
 export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFormProps) {
   const [step, setStep] = useState(1);
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -40,12 +63,14 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
   const [allowedUserInput, setAllowedUserInput] = useState('');
   const [autoUpdateEnabled, setAutoUpdateEnabled] = useState(true);
 
-  // Pricing state
+  // Pricing state — single source of truth is creatorShare. Worker is derived
+  // (100 - creatorShare - platformFee) and the platform fee is fixed, so the
+  // three values always sum to exactly 100.
   const [pricePerGeneration, setPricePerGeneration] = useState(100);
   const [creatorShare, setCreatorShare] = useState(70);
-  const [workerShare, setWorkerShare] = useState(20);
 
-  const platformFee = 100 - creatorShare - workerShare;
+  const platformFee = PLATFORM_FEE_PERCENT;
+  const workerShare = 100 - creatorShare - platformFee;
 
   const validateStep1 = useCallback(() => {
     const newErrors: Record<string, string> = {};
@@ -74,13 +99,19 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
     const newErrors: Record<string, string> = {};
     if (pricePerGeneration < 10) newErrors.price = 'Price must be at least 10 credits ($0.001)';
     if (pricePerGeneration > 10000) newErrors.price = 'Price cannot exceed 10000 credits ($1)';
-    if (creatorShare + workerShare > 100) newErrors.shares = 'Shares cannot exceed 100%';
-    if (creatorShare < 0 || workerShare < 0) newErrors.shares = 'Shares must be positive';
+    // The slider bounds make these unreachable from the UI, but we still validate
+    // defensively in case state is mutated programmatically.
+    if (creatorShare < CREATOR_MIN_SHARE)
+      newErrors.shares = `Creator share must be at least ${CREATOR_MIN_SHARE}%`;
+    if (workerShare < WORKER_MIN_SHARE)
+      newErrors.shares = `Worker share must be at least ${WORKER_MIN_SHARE}%`;
+    if (creatorShare + workerShare + platformFee !== 100)
+      newErrors.shares = 'Revenue shares must sum to 100%';
     if (accessType === 'private' && allowedUsers.length === 0)
       newErrors.access = 'Private models must have at least one allowed user';
     setErrors(newErrors);
     return Object.keys(newErrors).length === 0;
-  }, [pricePerGeneration, creatorShare, workerShare, accessType, allowedUsers]);
+  }, [pricePerGeneration, creatorShare, workerShare, platformFee, accessType, allowedUsers]);
 
   const handleAddTag = () => {
     const tag = tagInput.trim().toLowerCase();
@@ -336,8 +367,8 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
                 <input
                   type="number"
                   value={minVramMb}
-                  onChange={(e) => setMinVramMb(parseInt(e.target.value) || 0)}
-                  min={1024}
+                  onChange={(e) => setMinVramMb(parseNonNegativeInt(e.target.value, minVramMb))}
+                  min={0}
                   step={1024}
                   className={inputStyles}
                   data-testid="model-upload-minvram-input"
@@ -349,7 +380,9 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
                 <input
                   type="number"
                   value={recommendedVramMb}
-                  onChange={(e) => setRecommendedVramMb(parseInt(e.target.value) || 0)}
+                  onChange={(e) =>
+                    setRecommendedVramMb(parseNonNegativeInt(e.target.value, recommendedVramMb))
+                  }
                   min={minVramMb}
                   step={1024}
                   className={inputStyles}
@@ -390,7 +423,9 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
                 <input
                   type="number"
                   value={pricePerGeneration}
-                  onChange={(e) => setPricePerGeneration(parseInt(e.target.value) || 0)}
+                  onChange={(e) =>
+                    setPricePerGeneration(parseNonNegativeInt(e.target.value, pricePerGeneration))
+                  }
                   min={10}
                   max={10000}
                   className={inputStyles}
@@ -402,7 +437,7 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
                 </p>
               </div>
 
-              {/* Revenue share */}
+              {/* Revenue share — single slider for creator, worker is derived to keep the sum at 100% */}
               <div className="bg-comqute-darker rounded-lg p-4">
                 <div className="text-sm font-medium text-white mb-3">Revenue Distribution</div>
                 <div className="space-y-3">
@@ -414,30 +449,42 @@ export function ModelUploadForm({ onSubmit, onCancel, isLoading }: ModelUploadFo
                     <input
                       type="range"
                       value={creatorShare}
-                      onChange={(e) => setCreatorShare(parseInt(e.target.value))}
-                      min={30}
-                      max={90}
+                      onChange={(e) => {
+                        const raw = parseInt(e.target.value);
+                        const clamped = Math.min(
+                          CREATOR_MAX_SHARE,
+                          Math.max(CREATOR_MIN_SHARE, raw)
+                        );
+                        setCreatorShare(clamped);
+                      }}
+                      min={CREATOR_MIN_SHARE}
+                      max={CREATOR_MAX_SHARE}
                       className="w-full"
                       data-testid="model-upload-creator-share-slider"
                     />
                   </div>
                   <div>
                     <div className="flex justify-between text-sm mb-1">
-                      <span className="text-comqute-text">Worker Share</span>
-                      <span className="text-comqute-cyan font-mono">{workerShare}%</span>
+                      <span className="text-comqute-text">Worker Share (derived)</span>
+                      <span
+                        className="text-comqute-cyan font-mono"
+                        data-testid="model-upload-worker-share-display"
+                      >
+                        {workerShare}%
+                      </span>
                     </div>
-                    <input
-                      type="range"
-                      value={workerShare}
-                      onChange={(e) => setWorkerShare(parseInt(e.target.value))}
-                      min={5}
-                      max={50}
-                      className="w-full"
-                      data-testid="model-upload-worker-share-slider"
-                    />
+                    <div className="h-2 rounded-full bg-comqute-dark overflow-hidden">
+                      <div
+                        className="h-full bg-comqute-cyan transition-all"
+                        style={{ width: `${workerShare}%` }}
+                      />
+                    </div>
+                    <p className="text-xs text-comqute-muted mt-1">
+                      Worker share is automatically set to 100% − creator − platform fee.
+                    </p>
                   </div>
                   <div className="flex justify-between text-sm pt-2 border-t border-hive-border">
-                    <span className="text-comqute-muted">Platform Fee</span>
+                    <span className="text-comqute-muted">Platform Fee (fixed)</span>
                     <span className="text-comqute-muted font-mono">{platformFee}%</span>
                   </div>
                 </div>

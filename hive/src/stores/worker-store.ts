@@ -138,6 +138,26 @@ interface WorkerState {
    */
   gamingModeUntil: number | null;
 
+  /**
+   * Whether the worker is gracefully draining: no new jobs accepted,
+   * current job is allowed to finish, then transition to offline (disabled).
+   *
+   * Mirrors Kubernetes node-drain, Heroku dyno-drain semantics.
+   */
+  isDraining: boolean;
+
+  /**
+   * Unix ms timestamp when drain was initiated. Used to compute elapsed
+   * banner time. Null when not draining.
+   */
+  drainStartedAt: number | null;
+
+  /**
+   * Per-job inference timeout (seconds) captured at drain start to drive
+   * the countdown ETA banner. Null when not draining.
+   */
+  drainTimeoutSeconds: number | null;
+
   // Actions
   setStatus: (status: WorkerStatus) => void;
   setCurrentJob: (job: JobProgress | null) => void;
@@ -177,6 +197,31 @@ interface WorkerState {
    * @returns true if gaming mode was expired and state was updated
    */
   checkGamingModeExpiration: () => boolean;
+
+  /**
+   * Begin graceful drain. The worker stops accepting new jobs. If a job is
+   * currently in flight, status stays as 'working' but isDraining is true so
+   * the UI shows the banner; when that job completes the worker transitions
+   * to 'disabled'. If no job is running, the worker transitions to 'disabled'
+   * immediately on the next setCurrentJob(null) tick (or callers may call
+   * finalizeDrain() directly).
+   *
+   * @param timeoutSeconds inference timeout of the current job (for ETA)
+   */
+  startDrain: (timeoutSeconds: number) => void;
+
+  /**
+   * Cancel a drain in progress. Worker returns to idle/working/paused
+   * depending on whether a job is still in flight and isPaused.
+   */
+  cancelDrain: () => void;
+
+  /**
+   * Transition a draining worker to 'disabled' (offline). Called once the
+   * in-flight job finishes (e.g. from setCurrentJob(null)) or by the user
+   * if they want to give up waiting.
+   */
+  finalizeDrain: () => void;
 
   /**
    * Validate state invariants.
@@ -302,6 +347,9 @@ export const useWorkerStore = create<WorkerState>()(
       isPaused: false,
       isGamingMode: false,
       gamingModeUntil: null,
+      isDraining: false,
+      drainStartedAt: null,
+      drainTimeoutSeconds: null,
 
       // Initialize daily stats config with current date and timezone
       dailyStatsConfig: {
@@ -313,11 +361,24 @@ export const useWorkerStore = create<WorkerState>()(
 
       setStatus: (status) => set({ status }),
 
-      setCurrentJob: (job) =>
+      setCurrentJob: (job) => {
+        const state = get();
+        // During drain, finishing the current job transitions to disabled.
+        if (!job && state.isDraining) {
+          set({
+            currentJob: null,
+            isDraining: false,
+            drainStartedAt: null,
+            drainTimeoutSeconds: null,
+            status: 'disabled',
+          });
+          return;
+        }
         set({
           currentJob: job,
-          status: job ? 'working' : get().isPaused ? 'paused' : 'idle',
-        }),
+          status: job ? 'working' : state.isPaused ? 'paused' : 'idle',
+        });
+      },
 
       setPauseReason: (reason) => set({ pauseReason: reason }),
 
@@ -414,6 +475,54 @@ export const useWorkerStore = create<WorkerState>()(
           pauseReason: state.isPaused ? { type: 'userManualPause' } : null,
         });
         return true;
+      },
+
+      startDrain: (timeoutSeconds) => {
+        const state = get();
+        // If there is no active job, go offline immediately - no need to wait.
+        if (!isDefined(state.currentJob)) {
+          set({
+            isDraining: false,
+            drainStartedAt: null,
+            drainTimeoutSeconds: null,
+            status: 'disabled',
+            isPaused: false,
+            pauseReason: null,
+          });
+          return;
+        }
+        // Job in flight - keep status as 'working' so the progress bar stays
+        // visible, but isDraining tells the UI to surface the drain banner.
+        set({
+          isDraining: true,
+          drainStartedAt: Date.now(),
+          drainTimeoutSeconds: timeoutSeconds,
+          // Also clear gaming mode if it was pending - drain takes priority.
+          isGamingMode: false,
+          gamingModeUntil: null,
+        });
+      },
+
+      cancelDrain: () => {
+        const state = get();
+        if (!state.isDraining) return;
+        set({
+          isDraining: false,
+          drainStartedAt: null,
+          drainTimeoutSeconds: null,
+          // status stays as-is (still 'working' if job in flight, else idle)
+          status: state.currentJob ? 'working' : state.isPaused ? 'paused' : 'idle',
+        });
+      },
+
+      finalizeDrain: () => {
+        set({
+          isDraining: false,
+          drainStartedAt: null,
+          drainTimeoutSeconds: null,
+          currentJob: null,
+          status: 'disabled',
+        });
       },
 
       validateInvariants: () => {
@@ -757,6 +866,8 @@ export const useWorkerStore = create<WorkerState>()(
         isPaused: state.isPaused,
         isGamingMode: state.isGamingMode,
         gamingModeUntil: state.gamingModeUntil,
+        // Drain state is intentionally NOT persisted - a relaunched app
+        // should rejoin the network in idle, not stuck in drain.
         // Persist daily stats for continuity across app restarts
         imagesGeneratedToday: state.imagesGeneratedToday,
         activeTimeTodaySeconds: state.activeTimeTodaySeconds,

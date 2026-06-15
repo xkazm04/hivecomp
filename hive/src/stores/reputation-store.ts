@@ -59,6 +59,8 @@ interface RawAchievement {
   requirement: number;
   current_value: number;
   points: number;
+  rarity_percent: number | null;
+  is_rare: boolean;
 }
 
 interface RawJobFeedback {
@@ -91,6 +93,7 @@ interface RawPublicProfileSummary {
   specialization_models: string[];
   is_online: boolean;
   last_active_at: number | null;
+  featured_achievement_ids: string[];
 }
 
 // Helper functions to convert from raw to typed
@@ -128,6 +131,8 @@ function mapRawAchievement(raw: RawAchievement): Achievement {
     requirement: raw.requirement,
     currentValue: raw.current_value,
     points: raw.points,
+    rarityPercent: raw.rarity_percent ?? null,
+    isRare: raw.is_rare ?? false,
   };
 }
 
@@ -174,6 +179,8 @@ interface ReputationState {
   fetchAchievements: () => Promise<Achievement[]>;
   fetchRecentFeedback: () => Promise<JobFeedback[]>;
   fetchProfileShareUrl: () => Promise<string>;
+  /** Persist pinned achievement IDs. Backend dedupes and clamps to MAX_FEATURED_ACHIEVEMENTS. */
+  setFeaturedAchievements: (ids: string[]) => Promise<string[]>;
 }
 
 export const useReputationStore = create<ReputationState>()(
@@ -246,6 +253,7 @@ export const useReputationStore = create<ReputationState>()(
             specializationModels: profile.specialization_models,
             isOnline: profile.is_online,
             lastActiveAt: profile.last_active_at,
+            featuredAchievementIds: profile.featured_achievement_ids ?? [],
           };
           set({ publicProfile: mappedProfile, isLoading: false });
           return mappedProfile;
@@ -287,6 +295,22 @@ export const useReputationStore = create<ReputationState>()(
           const url = await invoke<string>('get_profile_share_url');
           set({ profileShareUrl: url });
           return url;
+        } catch (error) {
+          set({ errorMessage: String(error) });
+          throw error;
+        }
+      },
+
+      setFeaturedAchievements: async (ids) => {
+        try {
+          const saved = await invoke<string[]>('set_featured_achievements', { ids });
+          // Optimistically reflect the new pin order in the cached profile.
+          set((state) => ({
+            publicProfile: state.publicProfile
+              ? { ...state.publicProfile, featuredAchievementIds: saved }
+              : state.publicProfile,
+          }));
+          return saved;
         } catch (error) {
           set({ errorMessage: String(error) });
           throw error;

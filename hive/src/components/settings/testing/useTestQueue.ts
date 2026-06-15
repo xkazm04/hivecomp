@@ -16,6 +16,8 @@ export interface TestConfig {
   resolution: TestResolution;
   steps: number;
   complexity: TestComplexity;
+  prompt: string;
+  batchId: string | null;
 }
 
 export interface TestResult {
@@ -38,7 +40,7 @@ export interface GenerationProgress {
   message: string;
 }
 
-const COMPLEXITY_PROMPTS: Record<TestComplexity, string> = {
+export const COMPLEXITY_PROMPTS: Record<TestComplexity, string> = {
   simple: 'a beautiful sunset over mountains',
   medium:
     'a cozy cabin in a snowy forest at dusk, warm light glowing from windows, smoke rising from chimney, photorealistic',
@@ -105,7 +107,7 @@ export function useTestQueue() {
 
     try {
       const { width, height } = parseResolution(pendingTest.config.resolution);
-      const prompt = COMPLEXITY_PROMPTS[pendingTest.config.complexity];
+      const prompt = pendingTest.config.prompt;
 
       logger.log('Starting test:', {
         id: pendingTest.id,
@@ -165,9 +167,7 @@ export function useTestQueue() {
       isProcessingRef.current = false;
       currentTestIdRef.current = null;
       setCurrentProgress(null);
-
-      // Process next item in queue
-      setTimeout(() => processQueue(), 100);
+      // useEffect below handles picking up the next pending item
     }
   }, [queue]);
 
@@ -178,22 +178,57 @@ export function useTestQueue() {
     }
   }, [queue, processQueue]);
 
-  const addTest = useCallback((model: ModelInfo, config: Omit<TestConfig, 'modelId' | 'modelFilename' | 'modelType' | 'modelName'>) => {
-    const newTest: TestResult = {
-      id: generateTestId(),
-      config: {
-        modelId: model.id,
-        modelFilename: model.filename,
-        modelType: model.type,
-        modelName: model.name,
-        ...config,
-      },
-      status: 'pending',
-    };
+  const addTest = useCallback(
+    (
+      model: ModelInfo,
+      config: Omit<TestConfig, 'modelId' | 'modelFilename' | 'modelType' | 'modelName'>
+    ) => {
+      const newTest: TestResult = {
+        id: generateTestId(),
+        config: {
+          modelId: model.id,
+          modelFilename: model.filename,
+          modelType: model.type,
+          modelName: model.name,
+          ...config,
+        },
+        status: 'pending',
+      };
 
-    setQueue((prev) => [...prev, newTest]);
-    logger.log('Test added to queue:', newTest.id);
-  }, []);
+      setQueue((prev) => [...prev, newTest]);
+      logger.log('Test added to queue:', newTest.id);
+    },
+    []
+  );
+
+  const addComparisonBatch = useCallback(
+    (
+      models: ModelInfo[],
+      config: Omit<
+        TestConfig,
+        'modelId' | 'modelFilename' | 'modelType' | 'modelName' | 'batchId'
+      >
+    ) => {
+      const batchId = `batch_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+      const newTests: TestResult[] = models.map((model) => ({
+        id: generateTestId(),
+        config: {
+          modelId: model.id,
+          modelFilename: model.filename,
+          modelType: model.type,
+          modelName: model.name,
+          ...config,
+          batchId,
+        },
+        status: 'pending' as const,
+      }));
+
+      setQueue((prev) => [...prev, ...newTests]);
+      logger.log('Comparison batch added:', batchId, `(${models.length} models)`);
+      return batchId;
+    },
+    []
+  );
 
   const removeTest = useCallback((testId: string) => {
     setQueue((prev) => prev.filter((t) => t.id !== testId));
@@ -228,6 +263,7 @@ export function useTestQueue() {
     isRunning,
     currentProgress,
     addTest,
+    addComparisonBatch,
     removeTest,
     clearCompleted,
     clearAll,

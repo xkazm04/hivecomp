@@ -1,12 +1,22 @@
 import { useCallback, useMemo } from 'react';
-import { motion } from 'framer-motion';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { InlineDownloadProgress } from '@/components/ui/DownloadProgress';
+import { GpuInfoCard } from '@/components/ui/GpuInfoCard';
+import { ModelTable, type ModelTableColumn } from '@/components/ui/ModelTable';
 import { useOnboardingStore, useBackgroundDownloadStore } from '@/stores';
 import { getRunnableModels, type ModelWithCompatibility } from '@/lib/gpu-compatibility';
 import { formatPrice, formatWeeklyGenerations, formatSize } from '@/lib/model-catalog';
 import { useModelDownload } from '@/hooks/useModelDownload';
+import { OnboardingStepLayout } from './OnboardingStepLayout';
+
+const SELECTION_COLUMNS: ModelTableColumn[] = [
+  { key: 'model', header: 'Model', width: '1fr' },
+  { key: 'size', header: 'Size', width: '80px', align: 'right' },
+  { key: 'price', header: 'Price', width: '80px', align: 'right' },
+  { key: 'demand', header: 'Demand', width: '100px', align: 'right' },
+  { key: 'action', header: 'Action', width: '120px', align: 'center' },
+];
 
 export function StepModelSelection() {
   const nextStep = useOnboardingStore((s) => s.nextStep);
@@ -91,13 +101,117 @@ export function StepModelSelection() {
     return hasAnyDownloadActivity;
   }, [modelStates]);
 
+  const renderSelectionCell = useCallback(
+    (model: ModelWithCompatibility, columnKey: string) => {
+      const state = modelStates[model.id] || { downloadState: 'available' };
+
+      switch (columnKey) {
+        case 'model':
+          return (
+            <div className="flex flex-col justify-center">
+              <span className="text-white font-medium">{model.name}</span>
+              <span className="text-xs text-comqute-muted">{model.description}</span>
+            </div>
+          );
+        case 'size':
+          return <span className="text-comqute-muted">{formatSize(model.sizeGb)}</span>;
+        case 'price':
+          return <span className="text-comqute-cyan">{formatPrice(model.pricePerImage)}</span>;
+        case 'demand':
+          return (
+            <span className="text-comqute-muted">
+              {formatWeeklyGenerations(model.weeklyGenerations)}/wk
+            </span>
+          );
+        case 'action':
+          return (
+            <>
+              {state.downloadState === 'available' && (
+                <Button
+                  size="sm"
+                  onClick={() => handleDownload(model)}
+                  className="text-xs px-3 py-1"
+                  data-testid={`model-download-${model.id}-btn`}
+                >
+                  Download
+                </Button>
+              )}
+
+              {state.downloadState === 'resumable' && state.partialDownload && (
+                <div className="w-full">
+                  <div className="flex items-center justify-between text-xs mb-1">
+                    <span className="text-comqute-muted">
+                      {Math.round(state.partialDownload.progress_percent)}% saved
+                    </span>
+                    <button
+                      onClick={() => handleCleanupPartialDownload(model.id)}
+                      className="text-status-error hover:underline transition-colors duration-150"
+                      data-testid={`model-discard-${model.id}-btn`}
+                    >
+                      Discard
+                    </button>
+                  </div>
+                  <Button
+                    size="sm"
+                    onClick={() => handleDownload(model)}
+                    className="text-xs px-3 py-1 w-full"
+                    data-testid={`model-resume-${model.id}-btn`}
+                  >
+                    Resume
+                  </Button>
+                </div>
+              )}
+
+              {state.downloadState === 'downloading' && state.progress && (
+                <div className="w-full">
+                  <div className="flex items-center justify-end mb-1">
+                    <button
+                      onClick={() => handleCancelDownload(model.id)}
+                      className="text-status-error hover:underline text-xs"
+                      data-testid={`model-cancel-${model.id}-btn`}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                  <InlineDownloadProgress
+                    downloadedBytes={state.progress.downloaded_bytes}
+                    totalBytes={state.progress.total_bytes}
+                    speedBps={state.progress.speed_bps}
+                    progressPercent={state.progress.progress_percent}
+                    stage={state.progress.status}
+                    showEta={true}
+                  />
+                </div>
+              )}
+
+              {state.downloadState === 'downloading' && !state.progress && (
+                <span className="text-xs text-comqute-muted">Starting...</span>
+              )}
+
+              {state.downloadState === 'installed' && (
+                <div className="flex items-center gap-2">
+                  <span className="text-status-earning text-xs font-medium">Installed</span>
+                  <button
+                    onClick={() => handleRemoveModel(model)}
+                    className="text-xs text-comqute-muted hover:text-status-error"
+                    title="Remove model"
+                    data-testid={`model-remove-${model.id}-btn`}
+                  >
+                    ✕
+                  </button>
+                </div>
+              )}
+            </>
+          );
+        default:
+          return null;
+      }
+    },
+    [modelStates, handleCleanupPartialDownload]
+  );
+
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -20 }}
-      className="flex flex-col max-w-2xl mx-auto h-full"
-    >
+    <OnboardingStepLayout className="flex flex-col h-full">
       <div className="text-center mb-4">
         <h2 className="text-2xl font-bold text-gradient mb-2">Choose Your Models</h2>
         <p className="text-comqute-muted">
@@ -131,156 +245,26 @@ export function StepModelSelection() {
 
       {/* GPU Info Reminder */}
       {detectedGpu && (
-        <Card className="mb-4 p-3">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-lg bg-comqute-fuchsia/10 flex items-center justify-center">
-              <svg viewBox="0 0 24 24" className="w-5 h-5 text-comqute-fuchsia">
-                <rect
-                  x="4"
-                  y="4"
-                  width="16"
-                  height="16"
-                  rx="2"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                />
-              </svg>
-            </div>
-            <div>
-              <p className="text-sm font-medium text-white">{detectedGpu.name}</p>
-              <p className="text-xs text-comqute-muted">
-                {Math.round(detectedGpu.vramTotalMb / 1024)} GB VRAM • {compatibleModels.length}{' '}
-                compatible models
-              </p>
-            </div>
-          </div>
-        </Card>
+        <GpuInfoCard
+          gpu={detectedGpu}
+          variant="compact"
+          className="mb-4"
+          extraInfo={`${compatibleModels.length} compatible models`}
+        />
       )}
 
       {/* Model List with fixed height and scroll */}
       <div className="flex-1 min-h-0 mb-4">
-        <div className="border border-comqute-border rounded-lg overflow-hidden h-full flex flex-col">
-          {/* Table Header */}
-          <div className="grid grid-cols-[1fr_80px_80px_100px_120px] gap-2 px-3 py-2 bg-comqute-surface/50 text-xs text-comqute-muted font-medium border-b border-comqute-border flex-shrink-0">
-            <div>Model</div>
-            <div className="text-right">Size</div>
-            <div className="text-right">Price</div>
-            <div className="text-right">Demand</div>
-            <div className="text-center">Action</div>
-          </div>
-
-          {/* Scrollable Model Rows */}
-          <div className="flex-1 overflow-y-auto max-h-[300px]">
-            {isLoading ? (
-              <div className="flex items-center justify-center py-8 text-comqute-muted">
-                Loading models...
-              </div>
-            ) : (
-              compatibleModels.map((model) => {
-                const state = modelStates[model.id] || { downloadState: 'available' };
-
-                return (
-                  <div
-                    key={model.id}
-                    className="grid grid-cols-[1fr_80px_80px_100px_120px] gap-2 px-3 py-2.5 text-sm border-b border-comqute-border/50 last:border-b-0 hover:bg-comqute-surface/30"
-                  >
-                    <div className="flex flex-col justify-center">
-                      <span className="text-white font-medium">{model.name}</span>
-                      <span className="text-xs text-comqute-muted">{model.description}</span>
-                    </div>
-                    <div className="flex items-center justify-end text-comqute-muted">
-                      {formatSize(model.sizeGb)}
-                    </div>
-                    <div className="flex items-center justify-end text-comqute-cyan">
-                      {formatPrice(model.pricePerImage)}
-                    </div>
-                    <div className="flex items-center justify-end text-comqute-muted">
-                      {formatWeeklyGenerations(model.weeklyGenerations)}/wk
-                    </div>
-                    <div className="flex items-center justify-center">
-                      {state.downloadState === 'available' && (
-                        <Button
-                          size="sm"
-                          onClick={() => handleDownload(model)}
-                          className="text-xs px-3 py-1"
-                          data-testid={`model-download-${model.id}-btn`}
-                        >
-                          Download
-                        </Button>
-                      )}
-
-                      {state.downloadState === 'resumable' && state.partialDownload && (
-                        <div className="w-full">
-                          <div className="flex items-center justify-between text-xs mb-1">
-                            <span className="text-comqute-muted">
-                              {Math.round(state.partialDownload.progress_percent)}% saved
-                            </span>
-                            <button
-                              onClick={() => handleCleanupPartialDownload(model.id)}
-                              className="text-status-error hover:underline transition-colors duration-150"
-                              data-testid={`model-discard-${model.id}-btn`}
-                            >
-                              Discard
-                            </button>
-                          </div>
-                          <Button
-                            size="sm"
-                            onClick={() => handleDownload(model)}
-                            className="text-xs px-3 py-1 w-full"
-                            data-testid={`model-resume-${model.id}-btn`}
-                          >
-                            Resume
-                          </Button>
-                        </div>
-                      )}
-
-                      {state.downloadState === 'downloading' && state.progress && (
-                        <div className="w-full">
-                          <div className="flex items-center justify-end mb-1">
-                            <button
-                              onClick={() => handleCancelDownload(model.id)}
-                              className="text-status-error hover:underline text-xs"
-                              data-testid={`model-cancel-${model.id}-btn`}
-                            >
-                              Cancel
-                            </button>
-                          </div>
-                          <InlineDownloadProgress
-                            downloadedBytes={state.progress.downloaded_bytes}
-                            totalBytes={state.progress.total_bytes}
-                            speedBps={state.progress.speed_bps}
-                            progressPercent={state.progress.progress_percent}
-                            stage={state.progress.status}
-                            showEta={true}
-                          />
-                        </div>
-                      )}
-
-                      {state.downloadState === 'downloading' && !state.progress && (
-                        <span className="text-xs text-comqute-muted">Starting...</span>
-                      )}
-
-                      {state.downloadState === 'installed' && (
-                        <div className="flex items-center gap-2">
-                          <span className="text-status-earning text-xs font-medium">Installed</span>
-                          <button
-                            onClick={() => handleRemoveModel(model)}
-                            className="text-xs text-comqute-muted hover:text-status-error"
-                            title="Remove model"
-                            data-testid={`model-remove-${model.id}-btn`}
-                          >
-                            ✕
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </div>
+        <ModelTable
+          columns={SELECTION_COLUMNS}
+          items={compatibleModels}
+          keyExtractor={(m) => m.id}
+          renderCell={renderSelectionCell}
+          scrollable
+          maxHeight="300px"
+          isLoading={isLoading}
+          className="h-full"
+        />
       </div>
 
       {/* Status message */}
@@ -378,6 +362,6 @@ export function StepModelSelection() {
           </Button>
         )}
       </div>
-    </motion.div>
+    </OnboardingStepLayout>
   );
 }

@@ -5,6 +5,7 @@ import { Card } from '@/components/ui/Card';
 import { usePoolStore } from '@/stores';
 import type { PoolVisibility, CreatePoolRequest, PoolConfig } from '@/types/pool';
 import { DEFAULT_POOL_CONFIG } from '@/types/pool';
+import { POOL_PRESETS, getPresetById, type PoolPreset, type PoolPresetId } from './poolPresets';
 
 export interface CreatePoolModalProps {
   isOpen: boolean;
@@ -12,11 +13,17 @@ export interface CreatePoolModalProps {
   onSuccess: (poolId: string) => void;
 }
 
+type Step = 'preset' | 'basic' | 'config';
+
 /**
  * Modal for creating a new pool
  */
 export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalProps) {
   const { createPool } = usePoolStore();
+
+  // Preset state
+  const [presetId, setPresetId] = useState<PoolPresetId>('blank');
+  const [namePlaceholder, setNamePlaceholder] = useState<string>('My Awesome Pool');
 
   // Form state
   const [name, setName] = useState('');
@@ -25,15 +32,22 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
   const [tags, setTags] = useState<string[]>([]);
   const [tagInput, setTagInput] = useState('');
 
-  // Config state
-  const [poolFee, setPoolFee] = useState(5);
-  const [requireApproval, setRequireApproval] = useState(false);
-  const [minReputation, setMinReputation] = useState(0);
+  // Config state (full PoolConfig so presets can seed every field)
+  const [config, setConfig] = useState<PoolConfig>(DEFAULT_POOL_CONFIG);
 
   // UI state
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [step, setStep] = useState<'basic' | 'config'>('basic');
+  const [step, setStep] = useState<Step>('preset');
+
+  const handleSelectPreset = useCallback((preset: PoolPreset) => {
+    setPresetId(preset.id);
+    setNamePlaceholder(preset.namePlaceholder);
+    setDescription(preset.description);
+    setVisibility(preset.visibility);
+    setTags([...preset.tags]);
+    setConfig({ ...preset.config });
+  }, []);
 
   const handleAddTag = useCallback(() => {
     const tag = tagInput.trim().toLowerCase();
@@ -52,6 +66,10 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
       e.preventDefault();
       handleAddTag();
     }
+  };
+
+  const updateConfig = <K extends keyof PoolConfig>(key: K, value: PoolConfig[K]) => {
+    setConfig((prev) => ({ ...prev, [key]: value }));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -75,13 +93,6 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
     setIsSubmitting(true);
 
     try {
-      const config: PoolConfig = {
-        ...DEFAULT_POOL_CONFIG,
-        pool_fee_percent: poolFee,
-        require_approval: requireApproval,
-        min_reputation_to_join: minReputation,
-      };
-
       const request: CreatePoolRequest = {
         name: name.trim(),
         description: description.trim(),
@@ -102,16 +113,16 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
 
   const handleClose = () => {
     // Reset form
+    setPresetId('blank');
+    setNamePlaceholder('My Awesome Pool');
     setName('');
     setDescription('');
     setVisibility('public');
     setTags([]);
     setTagInput('');
-    setPoolFee(5);
-    setRequireApproval(false);
-    setMinReputation(0);
+    setConfig(DEFAULT_POOL_CONFIG);
     setError(null);
-    setStep('basic');
+    setStep('preset');
     onClose();
   };
 
@@ -128,7 +139,7 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
       {/* Modal */}
       <Card
         variant="elevated"
-        className="relative z-10 w-full max-w-lg mx-4 max-h-[90vh] overflow-y-auto"
+        className="relative z-10 w-full max-w-2xl mx-4 max-h-[90vh] overflow-y-auto"
       >
         {/* Header */}
         <div className="flex items-center justify-between p-4 border-b border-hive-border">
@@ -146,13 +157,20 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
         <div className="flex items-center gap-2 px-4 pt-4">
           <StepIndicator
             number={1}
+            label="Template"
+            isActive={step === 'preset'}
+            isComplete={step === 'basic' || step === 'config'}
+          />
+          <div className="flex-1 h-px bg-hive-border" />
+          <StepIndicator
+            number={2}
             label="Basic Info"
             isActive={step === 'basic'}
             isComplete={step === 'config'}
           />
           <div className="flex-1 h-px bg-hive-border" />
           <StepIndicator
-            number={2}
+            number={3}
             label="Configuration"
             isActive={step === 'config'}
             isComplete={false}
@@ -161,9 +179,13 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
 
         {/* Form */}
         <form onSubmit={handleSubmit} className="p-4">
-          {step === 'basic' ? (
+          {step === 'preset' && (
+            <PresetStep selectedId={presetId} onSelect={handleSelectPreset} />
+          )}
+          {step === 'basic' && (
             <BasicInfoStep
               name={name}
+              namePlaceholder={namePlaceholder}
               setName={setName}
               description={description}
               setDescription={setDescription}
@@ -176,15 +198,9 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
               onRemoveTag={handleRemoveTag}
               onTagKeyDown={handleTagKeyDown}
             />
-          ) : (
-            <ConfigStep
-              poolFee={poolFee}
-              setPoolFee={setPoolFee}
-              requireApproval={requireApproval}
-              setRequireApproval={setRequireApproval}
-              minReputation={minReputation}
-              setMinReputation={setMinReputation}
-            />
+          )}
+          {step === 'config' && (
+            <ConfigStep config={config} updateConfig={updateConfig} />
           )}
 
           {/* Error */}
@@ -196,10 +212,24 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
 
           {/* Actions */}
           <div className="flex items-center justify-between mt-6 pt-4 border-t border-hive-border">
-            {step === 'basic' ? (
+            {step === 'preset' && (
               <>
                 <Button type="button" variant="ghost" onClick={handleClose}>
                   Cancel
+                </Button>
+                <Button
+                  type="button"
+                  onClick={() => setStep('basic')}
+                  data-testid="next-step-btn"
+                >
+                  Continue with {getPresetById(presetId).label}
+                </Button>
+              </>
+            )}
+            {step === 'basic' && (
+              <>
+                <Button type="button" variant="ghost" onClick={() => setStep('preset')}>
+                  Back
                 </Button>
                 <Button
                   type="button"
@@ -210,7 +240,8 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
                   Next
                 </Button>
               </>
-            ) : (
+            )}
+            {step === 'config' && (
               <>
                 <Button type="button" variant="ghost" onClick={() => setStep('basic')}>
                   Back
@@ -231,8 +262,84 @@ export function CreatePoolModal({ isOpen, onClose, onSuccess }: CreatePoolModalP
 // Step Components
 // =============================================================================
 
+interface PresetStepProps {
+  selectedId: PoolPresetId;
+  onSelect: (preset: PoolPreset) => void;
+}
+
+function PresetStep({ selectedId, onSelect }: PresetStepProps) {
+  return (
+    <div className="space-y-3">
+      <div>
+        <h3 className="text-sm font-medium text-gray-300">Start from a template</h3>
+        <p className="text-xs text-gray-500 mt-1">
+          Pick a preset to pre-fill name, description, fees, distribution, reputation gate, GPU
+          requirements, and tags. You can customize every field on the next steps.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {POOL_PRESETS.map((preset) => {
+          const isSelected = preset.id === selectedId;
+          return (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => onSelect(preset)}
+              className={cn(
+                'text-left p-3 rounded-lg border transition-all',
+                'flex flex-col gap-1.5',
+                isSelected
+                  ? 'bg-cyan-500/10 border-cyan-500/60 ring-1 ring-cyan-500/40'
+                  : 'bg-hive-darker border-hive-border hover:border-gray-500'
+              )}
+              data-testid={`preset-${preset.id}-btn`}
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-lg leading-none" aria-hidden="true">
+                  {preset.icon}
+                </span>
+                <span
+                  className={cn(
+                    'text-sm font-medium',
+                    isSelected ? 'text-cyan-300' : 'text-white'
+                  )}
+                >
+                  {preset.label}
+                </span>
+              </div>
+              <p className="text-xs text-gray-400 leading-snug">{preset.rationale}</p>
+              {preset.id !== 'blank' && (
+                <div className="flex items-center flex-wrap gap-1.5 mt-1">
+                  <PresetChip>{preset.config.pool_fee_percent}% fee</PresetChip>
+                  {preset.config.min_reputation_to_join > 0 && (
+                    <PresetChip>rep ≥ {preset.config.min_reputation_to_join}</PresetChip>
+                  )}
+                  {preset.config.require_approval && <PresetChip>approval</PresetChip>}
+                  {preset.config.min_vram_gb > 0 && (
+                    <PresetChip>{preset.config.min_vram_gb}GB VRAM</PresetChip>
+                  )}
+                </div>
+              )}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function PresetChip({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="inline-flex items-center px-1.5 py-0.5 rounded text-[10px] uppercase tracking-wide font-medium bg-hive-surface/70 border border-hive-border text-gray-400">
+      {children}
+    </span>
+  );
+}
+
 interface BasicInfoStepProps {
   name: string;
+  namePlaceholder: string;
   setName: (v: string) => void;
   description: string;
   setDescription: (v: string) => void;
@@ -248,6 +355,7 @@ interface BasicInfoStepProps {
 
 function BasicInfoStep({
   name,
+  namePlaceholder,
   setName,
   description,
   setDescription,
@@ -271,7 +379,7 @@ function BasicInfoStep({
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="My Awesome Pool"
+          placeholder={namePlaceholder}
           maxLength={50}
           className={cn(
             'w-full px-3 py-2 bg-hive-darker border border-hive-border rounded-lg',
@@ -292,7 +400,7 @@ function BasicInfoStep({
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           placeholder="Describe your pool, what kind of workers you're looking for, and what makes your pool special..."
-          rows={3}
+          rows={4}
           className={cn(
             'w-full px-3 py-2 bg-hive-darker border border-hive-border rounded-lg',
             'text-white placeholder:text-gray-500 resize-none',
@@ -383,34 +491,28 @@ function BasicInfoStep({
 }
 
 interface ConfigStepProps {
-  poolFee: number;
-  setPoolFee: (v: number) => void;
-  requireApproval: boolean;
-  setRequireApproval: (v: boolean) => void;
-  minReputation: number;
-  setMinReputation: (v: number) => void;
+  config: PoolConfig;
+  updateConfig: <K extends keyof PoolConfig>(key: K, value: PoolConfig[K]) => void;
 }
 
-function ConfigStep({
-  poolFee,
-  setPoolFee,
-  requireApproval,
-  setRequireApproval,
-  minReputation,
-  setMinReputation,
-}: ConfigStepProps) {
+function ConfigStep({ config, updateConfig }: ConfigStepProps) {
+  const distribution = config.earnings_distribution;
+  const isWeighted = distribution.type === 'weighted';
+
   return (
     <div className="space-y-4">
       {/* Pool Fee */}
       <div>
-        <label className="block text-sm font-medium text-gray-300 mb-1">Pool Fee: {poolFee}%</label>
+        <label className="block text-sm font-medium text-gray-300 mb-1">
+          Pool Fee: {config.pool_fee_percent}%
+        </label>
         <input
           type="range"
           min={0}
           max={20}
           step={0.5}
-          value={poolFee}
-          onChange={(e) => setPoolFee(parseFloat(e.target.value))}
+          value={config.pool_fee_percent}
+          onChange={(e) => updateConfig('pool_fee_percent', parseFloat(e.target.value))}
           className="w-full"
           data-testid="pool-fee-slider"
         />
@@ -427,17 +529,17 @@ function ConfigStep({
         </div>
         <button
           type="button"
-          onClick={() => setRequireApproval(!requireApproval)}
+          onClick={() => updateConfig('require_approval', !config.require_approval)}
           className={cn(
             'relative w-12 h-6 rounded-full transition-colors',
-            requireApproval ? 'bg-cyan-500' : 'bg-hive-border'
+            config.require_approval ? 'bg-cyan-500' : 'bg-hive-border'
           )}
           data-testid="require-approval-toggle"
         >
           <span
             className={cn(
               'absolute top-1 w-4 h-4 rounded-full bg-white transition-transform',
-              requireApproval ? 'left-7' : 'left-1'
+              config.require_approval ? 'left-7' : 'left-1'
             )}
           />
         </button>
@@ -446,40 +548,116 @@ function ConfigStep({
       {/* Minimum Reputation */}
       <div>
         <label className="block text-sm font-medium text-gray-300 mb-1">
-          Minimum Reputation: {minReputation}
+          Minimum Reputation: {config.min_reputation_to_join}
         </label>
         <input
           type="range"
           min={0}
           max={90}
           step={5}
-          value={minReputation}
-          onChange={(e) => setMinReputation(parseInt(e.target.value, 10))}
+          value={config.min_reputation_to_join}
+          onChange={(e) =>
+            updateConfig('min_reputation_to_join', parseInt(e.target.value, 10))
+          }
           className="w-full"
           data-testid="min-reputation-slider"
         />
         <p className="mt-1 text-xs text-gray-500">
-          {minReputation === 0
+          {config.min_reputation_to_join === 0
             ? 'Anyone can request to join'
-            : `Workers need at least ${minReputation} reputation to join`}
+            : `Workers need at least ${config.min_reputation_to_join} reputation to join`}
         </p>
       </div>
+
+      {/* Minimum VRAM */}
+      <div>
+        <label className="block text-sm font-medium text-gray-300 mb-1">
+          Minimum VRAM:{' '}
+          {config.min_vram_gb === 0 ? 'No minimum' : `${config.min_vram_gb} GB`}
+        </label>
+        <input
+          type="range"
+          min={0}
+          max={48}
+          step={2}
+          value={config.min_vram_gb}
+          onChange={(e) => updateConfig('min_vram_gb', parseInt(e.target.value, 10))}
+          className="w-full"
+          data-testid="min-vram-slider"
+        />
+      </div>
+
+      {/* Preset-seeded info — read-only summary so users see what was applied */}
+      {(config.allowed_gpu_types.length > 0 || config.required_models.length > 0) && (
+        <div className="p-3 bg-hive-darker rounded-lg border border-hive-border space-y-2">
+          {config.allowed_gpu_types.length > 0 && (
+            <div>
+              <h4 className="text-xs font-medium text-gray-400 mb-1">Allowed GPU types</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {config.allowed_gpu_types.map((g) => (
+                  <span
+                    key={g}
+                    className="px-2 py-0.5 text-xs rounded bg-cyan-500/10 border border-cyan-500/30 text-cyan-300"
+                  >
+                    {g}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          {config.required_models.length > 0 && (
+            <div>
+              <h4 className="text-xs font-medium text-gray-400 mb-1">Required models</h4>
+              <div className="flex flex-wrap gap-1.5">
+                {config.required_models.map((m) => (
+                  <span
+                    key={m}
+                    className="px-2 py-0.5 text-xs rounded bg-purple-500/10 border border-purple-500/30 text-purple-300"
+                  >
+                    {m}
+                  </span>
+                ))}
+              </div>
+            </div>
+          )}
+          <p className="text-xs text-gray-500">
+            These were seeded by your template — edit the pool after creation to change.
+          </p>
+        </div>
+      )}
 
       {/* Earnings Distribution Info */}
       <div className="p-3 bg-hive-darker rounded-lg border border-hive-border">
         <h4 className="text-sm font-medium text-gray-300 mb-2">Earnings Distribution</h4>
-        <p className="text-xs text-gray-500">By default, earnings are distributed based on:</p>
-        <ul className="mt-2 space-y-1 text-xs text-gray-400">
-          <li className="flex items-center gap-2">
-            <span className="text-cyan-400">60%</span> Compute time contributed
-          </li>
-          <li className="flex items-center gap-2">
-            <span className="text-cyan-400">25%</span> Uptime percentage
-          </li>
-          <li className="flex items-center gap-2">
-            <span className="text-cyan-400">15%</span> Reputation score
-          </li>
-        </ul>
+        {isWeighted ? (
+          <>
+            <p className="text-xs text-gray-500">Earnings are distributed based on:</p>
+            <ul className="mt-2 space-y-1 text-xs text-gray-400">
+              <li className="flex items-center gap-2">
+                <span className="text-cyan-400">
+                  {Math.round(distribution.compute_weight * 100)}%
+                </span>{' '}
+                Compute time contributed
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="text-cyan-400">
+                  {Math.round(distribution.uptime_weight * 100)}%
+                </span>{' '}
+                Uptime percentage
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="text-cyan-400">
+                  {Math.round(distribution.reputation_weight * 100)}%
+                </span>{' '}
+                Reputation score
+              </li>
+            </ul>
+          </>
+        ) : (
+          <p className="text-xs text-gray-400">
+            Distribution mode: <span className="text-cyan-400">{distribution.type}</span>
+          </p>
+        )}
         <p className="mt-2 text-xs text-gray-500">
           You can customize this after creating the pool.
         </p>

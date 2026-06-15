@@ -18,3 +18,11 @@ export {
   ClockIcon,
   TestIcon,
 } from './SettingsIcons';
+
+export {
+  GpuIcon,
+  EngineIcon,
+  ModelIcon,
+  WelcomeIcon,
+  OnboardingCheckIcon,
+} from './OnboardingIcons';

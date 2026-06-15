@@ -23,6 +23,8 @@ export function formatWorkerStatus(status: WorkerStatus): string {
       return 'Gaming Mode';
     case 'constraintviolation':
       return 'Constraint Violation';
+    case 'draining':
+      return 'Draining';
     case 'disabled':
       return 'Disabled';
     case 'error':
@@ -49,6 +51,8 @@ export function getStatusDescription(status: WorkerStatus): string {
       return 'Paused for gaming';
     case 'constraintviolation':
       return 'Hardware limit exceeded';
+    case 'draining':
+      return 'Finishing current job, then going offline';
     case 'disabled':
       return 'Not running';
     case 'error':
@@ -73,6 +77,8 @@ export function getStatusColor(status: WorkerStatus): string {
       return 'purple';
     case 'constraintviolation':
       return 'orange';
+    case 'draining':
+      return 'amber';
     case 'disabled':
       return 'gray';
     case 'error':

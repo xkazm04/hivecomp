@@ -5,7 +5,15 @@ interface AchievementBadgeProps {
   achievement: Achievement;
   size?: 'sm' | 'md' | 'lg';
   showProgress?: boolean;
+  /** Render a "Top X%" rarity chip below the badge. */
+  showRarity?: boolean;
+  /** Mark this badge as pinned to the public profile (adds a pin indicator + halo). */
+  isPinned?: boolean;
   onClick?: () => void;
+  /** Optional drag-and-drop handlers for pin-slot interactions. */
+  draggable?: boolean;
+  onDragStart?: (e: React.DragEvent<HTMLDivElement>) => void;
+  onDragEnd?: (e: React.DragEvent<HTMLDivElement>) => void;
 }
 
 /** Get tier-specific colors */
@@ -196,10 +204,17 @@ export function AchievementBadge({
   achievement,
   size = 'md',
   showProgress = false,
+  showRarity = false,
+  isPinned = false,
   onClick,
+  draggable = false,
+  onDragStart,
+  onDragEnd,
 }: AchievementBadgeProps) {
   const tierColors = getTierColors(achievement.tier);
   const isUnlocked = achievement.unlocked;
+  const rarity = achievement.rarityPercent;
+  const isRare = achievement.isRare;
 
   const sizeClasses = {
     sm: 'w-10 h-10',
@@ -215,10 +230,32 @@ export function AchievementBadge({
 
   return (
     <div
-      className={cn('relative flex flex-col items-center gap-1 group', onClick && 'cursor-pointer')}
+      className={cn(
+        'relative flex flex-col items-center gap-1 group',
+        (onClick || draggable) && 'cursor-pointer'
+      )}
       onClick={onClick}
+      draggable={draggable}
+      onDragStart={onDragStart}
+      onDragEnd={onDragEnd}
       data-testid={`achievement-badge-${achievement.id}`}
     >
+      {/* Pin indicator (top-right) */}
+      {isPinned && (
+        <div
+          className="absolute -top-1 -right-1 z-10 w-4 h-4 rounded-full bg-comqute-darker border border-comqute-fuchsia/70 flex items-center justify-center shadow-md shadow-comqute-fuchsia/40"
+          aria-label="Pinned to profile"
+        >
+          <svg
+            className="w-2.5 h-2.5 text-comqute-fuchsia"
+            viewBox="0 0 24 24"
+            fill="currentColor"
+          >
+            <path d="M12 2 8 6h2v6H6l-2 4h7v6h2v-6h7l-2-4h-4V6h2z" />
+          </svg>
+        </div>
+      )}
+
       {/* Badge container */}
       <div
         className={cn(
@@ -226,7 +263,8 @@ export function AchievementBadge({
           sizeClasses[size],
           isUnlocked
             ? cn(tierColors.bg, tierColors.border, `shadow-lg ${tierColors.glow}`)
-            : 'bg-gray-800/50 border-gray-700/50 grayscale opacity-50'
+            : 'bg-gray-800/50 border-gray-700/50 grayscale opacity-50',
+          isPinned && 'ring-2 ring-comqute-fuchsia/40 ring-offset-2 ring-offset-comqute-darker'
         )}
       >
         {/* Icon */}
@@ -284,6 +322,21 @@ export function AchievementBadge({
         </span>
       )}
 
+      {/* Rarity chip */}
+      {showRarity && isUnlocked && rarity != null && (
+        <span
+          className={cn(
+            'mt-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-mono uppercase tracking-wider whitespace-nowrap',
+            isRare
+              ? 'bg-comqute-fuchsia/15 text-comqute-fuchsia border border-comqute-fuchsia/40'
+              : 'bg-comqute-surface/70 text-gray-400 border border-comqute-border'
+          )}
+          data-testid={`achievement-rarity-${achievement.id}`}
+        >
+          {isRare ? `Rare · ${rarity.toFixed(1)}%` : `Top ${Math.max(1, Math.round(rarity))}%`}
+        </span>
+      )}
+
       {/* Tooltip on hover */}
       <div
         className={cn(
@@ -302,6 +355,18 @@ export function AchievementBadge({
         )}
         {isUnlocked && (
           <div className="text-xs text-green-400 mt-1">+{achievement.points} points</div>
+        )}
+        {isUnlocked && rarity != null && (
+          <div
+            className={cn(
+              'text-xs mt-1',
+              isRare ? 'text-comqute-fuchsia' : 'text-gray-400'
+            )}
+          >
+            {isRare
+              ? `Rare — held by only ${rarity.toFixed(1)}% of workers`
+              : `Held by ${rarity.toFixed(1)}% of workers`}
+          </div>
         )}
         {/* Arrow */}
         <div className="absolute top-full left-1/2 -translate-x-1/2 -mt-px border-4 border-transparent border-t-comqute-border" />

@@ -43,9 +43,18 @@ export function isEffectivelyPaused(status: WorkerStatus): boolean {
 
 /**
  * Check if worker can accept new jobs.
+ * Draining workers explicitly do not accept new jobs even though they may have
+ * an in-flight one finishing.
  */
 export function canAcceptJobs(status: WorkerStatus): boolean {
   return status === 'idle';
+}
+
+/**
+ * Check if worker is gracefully draining (finishing current job, then going offline).
+ */
+export function isDraining(status: WorkerStatus): boolean {
+  return status === 'draining';
 }
 
 /**

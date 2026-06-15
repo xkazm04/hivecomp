@@ -59,6 +59,11 @@ export interface ActivityItem {
   id: string;
   /** Unix timestamp in milliseconds */
   timestamp: number;
+  /**
+   * Monotonic per-store sequence number, used as a tiebreaker when two
+   * activities share a timestamp so render order stays deterministic.
+   */
+  seq: number;
   /** Type of activity */
   type: ActivityType;
   /** Human-readable message describing the activity */
@@ -70,7 +75,7 @@ export interface ActivityItem {
 /**
  * Type for creating a new activity (without auto-generated fields).
  */
-export type NewActivityItem = Omit<ActivityItem, 'id' | 'timestamp'>;
+export type NewActivityItem = Omit<ActivityItem, 'id' | 'timestamp' | 'seq'>;
 
 /**
  * Helper type for activity creation with specific type.

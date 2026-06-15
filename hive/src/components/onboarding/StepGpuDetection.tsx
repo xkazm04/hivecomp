@@ -1,16 +1,16 @@
 import { useEffect, useState, useCallback } from 'react';
-import { motion } from 'framer-motion';
 import { invoke } from '@tauri-apps/api/core';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
-import { Card } from '@/components/ui/Card';
+import { GpuInfoCard } from '@/components/ui/GpuInfoCard';
+import { ModelTable, type ModelTableColumn } from '@/components/ui/ModelTable';
 import {
   createGpuDeviceFromManualSpecs,
   createDefaultGpuDevice,
 } from '@/components/ui/GpuDetectionFailureModal';
+import { OnboardingStepLayout } from './OnboardingStepLayout';
 import { GpuTroubleshootingWizard } from './GpuTroubleshootingWizard';
 import { useOnboardingGpuDetection } from './useOnboardingGpuDetection';
-import { formatBytes } from '@/lib/format';
 import {
   formatEarnings,
   getCompatibilityIcon,
@@ -77,6 +77,46 @@ async function detectGpu(): Promise<DetectionResult> {
       success: false,
       errorMessage: errorMessage,
     };
+  }
+}
+
+const COMPATIBILITY_COLUMNS: ModelTableColumn[] = [
+  { key: 'model', header: 'Model', width: '1fr' },
+  { key: 'vram', header: 'VRAM', width: '80px', align: 'right' },
+  { key: 'price', header: 'Price', width: '80px', align: 'right' },
+  { key: 'demand', header: 'Demand', width: '80px', align: 'right' },
+  { key: 'status', header: 'Status', width: '60px', align: 'center' },
+];
+
+function renderCompatibilityCell(model: ModelWithCompatibility, columnKey: string) {
+  switch (columnKey) {
+    case 'model':
+      return (
+        <div className="flex items-center gap-2">
+          <span className={`${model.compatibility === 'incompatible' ? 'text-comqute-muted' : 'text-white'} font-medium`}>
+            {model.name}
+          </span>
+          <span className="text-xs text-comqute-muted">({formatSize(model.sizeGb)})</span>
+        </div>
+      );
+    case 'vram':
+      return <span className="text-comqute-muted">{Math.ceil(model.minVramMb / 1024)}GB+</span>;
+    case 'price':
+      return (
+        <span className={model.compatibility === 'incompatible' ? 'text-comqute-muted' : 'text-comqute-cyan'}>
+          {formatPrice(model.pricePerImage)}
+        </span>
+      );
+    case 'demand':
+      return <span className="text-comqute-muted">{formatWeeklyGenerations(model.weeklyGenerations)}</span>;
+    case 'status':
+      return (
+        <span className={getCompatibilityColor(model.compatibility)}>
+          {getCompatibilityIcon(model.compatibility)}
+        </span>
+      );
+    default:
+      return null;
   }
 }
 
@@ -162,14 +202,10 @@ export function StepGpuDetection() {
 
   const runnableModels = compatibleModels.filter((m) => m.compatibility !== 'incompatible');
   const incompatibleModels = compatibleModels.filter((m) => m.compatibility === 'incompatible');
+  const allModelsForTable = [...runnableModels, ...incompatibleModels];
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 20 }}
-      animate={{ opacity: 1, y: 0 }}
-      exit={{ opacity: 0, y: -20 }}
-      className="text-center max-w-2xl mx-auto"
-    >
+    <OnboardingStepLayout className="text-center">
       <h2 className="text-2xl font-bold text-gradient mb-2">GPU Detection</h2>
 
       {phase === 'scanning' && (
@@ -192,163 +228,62 @@ export function StepGpuDetection() {
                 : 'Using Conservative Defaults'}
           </p>
 
-          {/* GPU Info Card */}
-          <Card className="text-left mb-6 p-4" data-testid="gpu-info-card">
-            <div className="flex items-center gap-4">
-              <div className="w-12 h-12 rounded-xl bg-comqute-fuchsia/10 flex items-center justify-center">
-                <svg viewBox="0 0 24 24" className="w-6 h-6 text-comqute-fuchsia">
-                  <rect
-                    x="4"
-                    y="4"
-                    width="16"
-                    height="16"
-                    rx="2"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                  />
-                  <line
-                    x1="12"
-                    y1="4"
-                    x2="12"
-                    y2="20"
-                    stroke="currentColor"
-                    strokeWidth="1"
-                    opacity="0.5"
-                  />
-                  <line
-                    x1="4"
-                    y1="12"
-                    x2="20"
-                    y2="12"
-                    stroke="currentColor"
-                    strokeWidth="1"
-                    opacity="0.5"
-                  />
-                </svg>
-              </div>
-              <div className="flex-1">
-                <div className="flex items-center gap-2">
-                  <h3 className="text-lg font-semibold text-white">{selectedDevice.name}</h3>
-                  {detectionSource !== 'auto' && (
-                    <span
-                      className="text-xs px-2 py-0.5 rounded bg-status-paused/20 text-status-paused"
-                      data-testid="gpu-manual-badge"
-                    >
-                      {detectionSource === 'manual' ? 'Manual' : 'Default'}
-                    </span>
-                  )}
+          <GpuInfoCard
+            gpu={selectedDevice}
+            variant="detailed"
+            className="mb-6"
+            data-testid="gpu-info-card"
+            badge={
+              detectionSource !== 'auto' ? (
+                <span
+                  className="text-xs px-2 py-0.5 rounded bg-status-paused/20 text-status-paused"
+                  data-testid="gpu-manual-badge"
+                >
+                  {detectionSource === 'manual' ? 'Manual' : 'Default'}
+                </span>
+              ) : undefined
+            }
+            warning={
+              detectionSource !== 'auto' ? (
+                <div
+                  className="p-3 rounded-lg bg-status-paused/10 border border-status-paused/20"
+                  data-testid="gpu-manual-warning"
+                >
+                  <p className="text-xs text-status-paused">
+                    {detectionSource === 'manual' ? (
+                      <>
+                        <strong>Note:</strong> GPU was configured manually. If your actual hardware
+                        differs, you can update this in Settings later.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Note:</strong> Using conservative defaults (8GB VRAM). This may limit
+                        available models. Update in Settings to unlock more earning potential.
+                      </>
+                    )}
+                  </p>
                 </div>
-                <p className="text-comqute-muted text-sm">
-                  {formatBytes(selectedDevice.vramTotalMb * 1024 * 1024)} VRAM
-                  {selectedDevice.driverVersion &&
-                    selectedDevice.driverVersion !== 'Manual Entry' &&
-                    selectedDevice.driverVersion !== 'Unknown' &&
-                    ` • Driver ${selectedDevice.driverVersion}`}
-                </p>
-              </div>
-            </div>
-
-            {/* Warning for non-auto detected GPUs */}
-            {detectionSource !== 'auto' && (
-              <div
-                className="mt-4 p-3 rounded-lg bg-status-paused/10 border border-status-paused/20"
-                data-testid="gpu-manual-warning"
-              >
-                <p className="text-xs text-status-paused">
-                  {detectionSource === 'manual' ? (
-                    <>
-                      <strong>Note:</strong> GPU was configured manually. If your actual hardware
-                      differs, you can update this in Settings later.
-                    </>
-                  ) : (
-                    <>
-                      <strong>Note:</strong> Using conservative defaults (8GB VRAM). This may limit
-                      available models. Update in Settings to unlock more earning potential.
-                    </>
-                  )}
-                </p>
-              </div>
-            )}
-          </Card>
+              ) : undefined
+            }
+          />
 
           {/* Model Compatibility Table */}
           <div className="text-left mb-6">
             <h4 className="text-sm font-semibold text-comqute-text mb-3">Model Compatibility</h4>
-
-            <div className="border border-comqute-border rounded-lg overflow-hidden">
-              {/* Table Header */}
-              <div className="grid grid-cols-[1fr_80px_80px_80px_60px] gap-2 px-3 py-2 bg-comqute-surface/50 text-xs text-comqute-muted font-medium border-b border-comqute-border">
-                <div>Model</div>
-                <div className="text-right">VRAM</div>
-                <div className="text-right">Price</div>
-                <div className="text-right">Demand</div>
-                <div className="text-center">Status</div>
-              </div>
-
-              {/* Runnable Models */}
-              {runnableModels.map((model) => (
-                <div
-                  key={model.id}
-                  className="grid grid-cols-[1fr_80px_80px_80px_60px] gap-2 px-3 py-2 text-sm border-b border-comqute-border/50 last:border-b-0 hover:bg-comqute-surface/30"
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-white font-medium">{model.name}</span>
-                    <span className="text-xs text-comqute-muted">({formatSize(model.sizeGb)})</span>
-                  </div>
-                  <div className="text-right text-comqute-muted">
-                    {Math.ceil(model.minVramMb / 1024)}GB+
-                  </div>
-                  <div className="text-right text-comqute-cyan">
-                    {formatPrice(model.pricePerImage)}
-                  </div>
-                  <div className="text-right text-comqute-muted">
-                    {formatWeeklyGenerations(model.weeklyGenerations)}
-                  </div>
-                  <div className="text-center">
-                    <span className={getCompatibilityColor(model.compatibility)}>
-                      {getCompatibilityIcon(model.compatibility)}
-                    </span>
-                  </div>
-                </div>
-              ))}
-
-              {/* Incompatible Models Section */}
-              {incompatibleModels.length > 0 && (
-                <>
-                  <div className="px-3 py-1.5 bg-comqute-surface/30 text-xs text-comqute-muted border-b border-comqute-border">
-                    Requires More VRAM
-                  </div>
-                  {incompatibleModels.map((model) => (
-                    <div
-                      key={model.id}
-                      className="grid grid-cols-[1fr_80px_80px_80px_60px] gap-2 px-3 py-2 text-sm border-b border-comqute-border/50 last:border-b-0 opacity-50"
-                    >
-                      <div className="flex items-center gap-2">
-                        <span className="text-comqute-muted font-medium">{model.name}</span>
-                        <span className="text-xs text-comqute-muted">
-                          ({formatSize(model.sizeGb)})
-                        </span>
-                      </div>
-                      <div className="text-right text-comqute-muted">
-                        {Math.ceil(model.minVramMb / 1024)}GB+
-                      </div>
-                      <div className="text-right text-comqute-muted">
-                        {formatPrice(model.pricePerImage)}
-                      </div>
-                      <div className="text-right text-comqute-muted">
-                        {formatWeeklyGenerations(model.weeklyGenerations)}
-                      </div>
-                      <div className="text-center">
-                        <span className={getCompatibilityColor(model.compatibility)}>
-                          {getCompatibilityIcon(model.compatibility)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </>
-              )}
-            </div>
+            <ModelTable
+              columns={COMPATIBILITY_COLUMNS}
+              items={allModelsForTable}
+              keyExtractor={(m) => m.id}
+              renderCell={renderCompatibilityCell}
+              sectionDivider={
+                incompatibleModels.length > 0
+                  ? { label: 'Requires More VRAM', afterIndex: runnableModels.length }
+                  : undefined
+              }
+              rowClassName={(model) =>
+                model.compatibility === 'incompatible' ? 'opacity-50' : ''
+              }
+            />
           </div>
 
           {/* Earnings Estimate */}
@@ -376,6 +311,6 @@ export function StepGpuDetection() {
           isRetrying={isRetrying}
         />
       )}
-    </motion.div>
+    </OnboardingStepLayout>
   );
 }

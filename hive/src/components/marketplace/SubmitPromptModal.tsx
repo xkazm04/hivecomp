@@ -4,6 +4,31 @@ import { Button } from '@/components/ui/Button';
 import { cn } from '@/lib/cn';
 import type { SubmitPromptRequest } from '@/types/prompt-templates';
 
+/**
+ * Parse an optional non-negative integer from an input value.
+ *
+ * - Empty string → undefined (the field is cleared)
+ * - Non-numeric paste (parseInt → NaN) → keep the previous value, so we never
+ *   silently snap with no error feedback
+ * - Negative number → clamp to 0
+ */
+function parseOptionalNonNegativeInt(raw: string, prev: number | undefined): number | undefined {
+  if (raw === '') return undefined;
+  const parsed = parseInt(raw, 10);
+  if (Number.isNaN(parsed)) return prev;
+  return Math.max(0, parsed);
+}
+
+/**
+ * Same as parseOptionalNonNegativeInt but for floating-point values (e.g. CFG scale).
+ */
+function parseOptionalNonNegativeFloat(raw: string, prev: number | undefined): number | undefined {
+  if (raw === '') return undefined;
+  const parsed = parseFloat(raw);
+  if (Number.isNaN(parsed)) return prev;
+  return Math.max(0, parsed);
+}
+
 interface SubmitPromptModalProps {
   modelId: string;
   modelName: string;
@@ -370,8 +395,9 @@ export function SubmitPromptModal({
                         type="number"
                         value={steps ?? ''}
                         onChange={(e) =>
-                          setSteps(e.target.value ? parseInt(e.target.value) : undefined)
+                          setSteps(parseOptionalNonNegativeInt(e.target.value, steps))
                         }
+                        min={0}
                         placeholder="e.g., 20"
                         className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-1.5 text-white text-sm"
                         data-testid="submit-prompt-steps-input"
@@ -384,8 +410,9 @@ export function SubmitPromptModal({
                         step="0.5"
                         value={cfgScale ?? ''}
                         onChange={(e) =>
-                          setCfgScale(e.target.value ? parseFloat(e.target.value) : undefined)
+                          setCfgScale(parseOptionalNonNegativeFloat(e.target.value, cfgScale))
                         }
+                        min={0}
                         placeholder="e.g., 7.5"
                         className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-1.5 text-white text-sm"
                         data-testid="submit-prompt-cfg-input"
@@ -408,8 +435,9 @@ export function SubmitPromptModal({
                         type="number"
                         value={seed ?? ''}
                         onChange={(e) =>
-                          setSeed(e.target.value ? parseInt(e.target.value) : undefined)
+                          setSeed(parseOptionalNonNegativeInt(e.target.value, seed))
                         }
+                        min={0}
                         placeholder="e.g., 12345"
                         className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-1.5 text-white text-sm"
                         data-testid="submit-prompt-seed-input"
