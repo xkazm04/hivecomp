@@ -26,7 +26,7 @@ export function TeamLeaderboard({
 }: TeamLeaderboardProps) {
   const entries = useTeamLeaderboardEntries();
   const {
-    currentPeriod,
+    currentTeamPeriod,
     teamLeaderboardData,
     teamFetchStatus,
     currentUserTeam,
@@ -79,7 +79,7 @@ export function TeamLeaderboard({
                 onClick={() => fetchTeamLeaderboard(period)}
                 className={cn(
                   'px-3 py-1.5 text-xs font-medium rounded-md transition-colors',
-                  currentPeriod === period
+                  currentTeamPeriod === period
                     ? 'bg-comqute-fuchsia/20 text-comqute-fuchsia'
                     : 'text-gray-400 hover:text-gray-300 hover:bg-comqute-surface'
                 )}
@@ -259,7 +259,7 @@ function TeamEntry({
 
       {/* Top Contributors Preview */}
       {!compact && entry.topContributors.length > 0 && (
-        <div className="hidden md:flex items-center gap-1">
+        <div className="flex items-center gap-1">
           <Tooltip
             content={
               <div className="text-xs">

@@ -100,13 +100,13 @@ export function LeaderboardPanel({ className, defaultTab = 'rankings' }: Leaderb
           </div>
 
           {/* Tab Navigation */}
-          <div className="flex gap-2 mt-4 border-b border-comqute-border pb-2">
+          <div className="flex gap-2 mt-4 border-b border-comqute-border pb-2 overflow-x-auto whitespace-nowrap">
             {tabs.map((tab) => (
               <button
                 key={tab.id}
                 onClick={() => setActiveTab(tab.id)}
                 className={cn(
-                  'flex items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
+                  'flex flex-shrink-0 items-center gap-2 px-4 py-2 rounded-lg text-sm font-medium transition-colors',
                   activeTab === tab.id
                     ? 'bg-comqute-cyan/20 text-comqute-cyan border border-comqute-cyan/30'
                     : 'text-gray-400 hover:text-white hover:bg-comqute-surface border border-transparent'
@@ -132,11 +132,11 @@ export function LeaderboardPanel({ className, defaultTab = 'rankings' }: Leaderb
       {/* Settings Modal */}
       {showSettings && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
           onClick={() => setShowSettings(false)}
           data-testid="settings-modal-backdrop"
         >
-          <div onClick={(e) => e.stopPropagation()}>
+          <div className="w-full max-w-md max-h-full" onClick={(e) => e.stopPropagation()}>
             <LeaderboardSettings onClose={() => setShowSettings(false)} />
           </div>
         </div>

@@ -40,7 +40,10 @@ export function LeaderboardSettings({ className, onClose }: LeaderboardSettingsP
   const hasChanges = JSON.stringify(settings) !== JSON.stringify(localSettings);
 
   return (
-    <Card className={cn('w-full max-w-md', className)} data-testid="leaderboard-settings">
+    <Card
+      className={cn('w-full max-w-md max-h-[90vh] overflow-y-auto', className)}
+      data-testid="leaderboard-settings"
+    >
       <CardHeader className="pb-4">
         <CardTitle className="flex items-center gap-2">
           <SettingsIcon className="w-5 h-5 text-comqute-cyan" />
