@@ -8,9 +8,10 @@ import {
 } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ProgressBar } from '@/components/ui/ProgressBar';
+import { Sparkline } from '@/components/ui/Sparkline';
 import { useBenchmarkStore, useGpuStore } from '@/stores';
 import { cn } from '@/lib/cn';
-import type { BenchmarkPhase } from '@/types/benchmark';
+import type { BenchmarkPhase, DetailedBenchmarkResult } from '@/types/benchmark';
 
 const phaseLabels: Record<BenchmarkPhase, string> = {
   idle: 'Ready',
@@ -29,8 +30,17 @@ interface BenchmarkPanelProps {
 
 export function BenchmarkPanel({ prominence }: BenchmarkPanelProps) {
   const selectedDevice = useGpuStore((s) => s.selectedDevice);
-  const { isRunning, progress, currentResult, error, runBenchmark, loadHistory, reset } =
-    useBenchmarkStore();
+  const {
+    isRunning,
+    progress,
+    currentResult,
+    error,
+    history,
+    runBenchmark,
+    loadHistory,
+    clearHistory,
+    reset,
+  } = useBenchmarkStore();
 
   // Load history on mount
   useEffect(() => {
@@ -316,9 +326,129 @@ export function BenchmarkPanel({ prominence }: BenchmarkPanelProps) {
                 ${(currentResult.estimated_monthly_earnings_cents / 100).toFixed(2)}
               </span>
             </div>
+
+            {/* Benchmark History */}
+            <BenchmarkHistory history={history} onClear={clearHistory} />
           </div>
         )}
       </CardContent>
     </Card>
+  );
+}
+
+interface BenchmarkHistoryProps {
+  history: DetailedBenchmarkResult[];
+  onClear: () => void;
+}
+
+/** Number of past runs to surface in the history list. */
+const HISTORY_LIST_LIMIT = 5;
+
+function formatHistoryDate(timestamp: number): string {
+  // Backend timestamps are seconds; tolerate ms just in case.
+  const ms = timestamp < 1e12 ? timestamp * 1000 : timestamp;
+  const date = new Date(ms);
+  if (Number.isNaN(date.getTime())) return '—';
+  return date.toLocaleDateString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+/**
+ * Compact view of recent benchmark runs so workers can spot score trends and
+ * regressions (e.g. thermal degradation, a bad driver update). Reads straight
+ * from the persisted benchmark-store history — no fabricated data.
+ */
+function BenchmarkHistory({ history, onClear }: BenchmarkHistoryProps) {
+  // history[0] is the most recent run (newest-first, see runBenchmark).
+  const recent = history.slice(0, HISTORY_LIST_LIMIT);
+  // Sparkline reads left→right as oldest→newest.
+  const sparklineData = [...recent].reverse().map((entry) => entry.score);
+  const hasTrend = recent.length > 1;
+
+  return (
+    <div className="bg-hive-dark rounded-lg p-3" data-testid="benchmark-history">
+      <div className="flex items-center justify-between mb-2">
+        <p className="text-comqute-muted text-xs uppercase tracking-wider">Benchmark History</p>
+        {history.length > 0 && (
+          <button
+            onClick={onClear}
+            className="text-xs text-comqute-muted hover:text-white transition-colors"
+            data-testid="benchmark-history-clear"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      {recent.length === 0 ? (
+        <p className="text-comqute-muted text-xs py-2" data-testid="benchmark-history-empty">
+          No benchmark history yet — run a benchmark.
+        </p>
+      ) : (
+        <>
+          {hasTrend && (
+            <div className="flex justify-end mb-1">
+              <Sparkline
+                data={sparklineData}
+                width={140}
+                height={28}
+                variant="default"
+                showCurrentDot
+                testId="benchmark-history-sparkline"
+              />
+            </div>
+          )}
+          <ul className="space-y-1.5">
+            {recent.map((entry, idx) => {
+              // Compare against the run immediately before it (next in newest-first list).
+              const previous = recent[idx + 1];
+              const delta = previous ? entry.score - previous.score : null;
+              return (
+                <li
+                  key={`${entry.timestamp}-${idx}`}
+                  className="flex items-center justify-between text-sm"
+                  data-testid="benchmark-history-row"
+                >
+                  <span className="text-comqute-muted text-xs tabular-nums">
+                    {formatHistoryDate(entry.timestamp)}
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-white tabular-nums">
+                      {entry.score.toLocaleString()}
+                    </span>
+                    {delta !== null && delta !== 0 && (
+                      <span
+                        className={cn(
+                          'text-xs tabular-nums flex items-center gap-0.5',
+                          delta > 0 ? 'text-status-earning' : 'text-status-error'
+                        )}
+                        data-testid="benchmark-history-delta"
+                        title={`${delta > 0 ? '+' : ''}${delta} vs previous run`}
+                      >
+                        <span aria-hidden="true">{delta > 0 ? '▲' : '▼'}</span>
+                        {delta > 0 ? '+' : ''}
+                        {delta.toLocaleString()}
+                      </span>
+                    )}
+                    {delta === 0 && (
+                      <span
+                        className="text-xs text-comqute-muted"
+                        data-testid="benchmark-history-delta"
+                      >
+                        ±0
+                      </span>
+                    )}
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        </>
+      )}
+    </div>
   );
 }
