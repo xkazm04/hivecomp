@@ -70,6 +70,7 @@ pub enum ErrorCode {
     EngineExtractionFailed = 5003,
     EngineUnsupportedBackend = 5004,
     EngineRemovalFailed = 5005,
+    EngineChecksumMismatch = 5006,
 
     // File System Errors (6xxx)
     FileSystemDirectoryCreateFailed = 6001,
@@ -144,6 +145,7 @@ impl ErrorCode {
             ErrorCode::EngineExtractionFailed => "Failed to extract engine archive",
             ErrorCode::EngineUnsupportedBackend => "Unsupported GPU backend",
             ErrorCode::EngineRemovalFailed => "Failed to remove engine",
+            ErrorCode::EngineChecksumMismatch => "Engine binary checksum verification failed",
 
             // File System
             ErrorCode::FileSystemDirectoryCreateFailed => "Failed to create directory",
@@ -316,6 +318,12 @@ impl ErrorCode {
             ErrorCode::EngineRemovalFailed => vec![
                 "Check file permissions",
                 "Ensure the engine is not currently in use",
+            ],
+            ErrorCode::EngineChecksumMismatch => vec![
+                "The downloaded engine binary did not match the expected SHA-256 hash",
+                "This may indicate a corrupted download, MITM, or tampered release artifact",
+                "Try downloading again from a different network",
+                "If the problem persists, the embedded hash may be out of date — update the application",
             ],
             ErrorCode::FileSystemDirectoryCreateFailed => vec![
                 "Check disk space",
@@ -669,6 +677,20 @@ impl AppError {
             "download_engine",
         )
         .with_detail("backend", backend)
+    }
+
+    pub fn engine_checksum_mismatch(backend: &str, expected: &str, actual: &str) -> Self {
+        Self::new(
+            ErrorCode::EngineChecksumMismatch,
+            format!(
+                "Engine binary integrity check failed for {} backend: expected SHA-256 {}, got {}",
+                backend, expected, actual
+            ),
+            "download_engine",
+        )
+        .with_detail("backend", backend)
+        .with_detail("expected_sha256", expected)
+        .with_detail("actual_sha256", actual)
     }
 
     // File System Errors

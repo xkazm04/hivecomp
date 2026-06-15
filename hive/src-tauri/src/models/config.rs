@@ -28,6 +28,10 @@ pub struct UserConfig {
     /// Dispatcher server URL (WebSocket)
     #[serde(default)]
     pub dispatcher_url: Option<String>,
+    /// Achievement IDs the worker has pinned to the top of their public profile.
+    /// Empty means rarity-based auto-suggest fills the slots instead.
+    #[serde(default)]
+    pub featured_achievement_ids: Vec<String>,
 }
 
 impl Default for UserConfig {
@@ -43,6 +47,7 @@ impl Default for UserConfig {
             user_id: None,
             coordinator_url: Some("http://localhost:8000".to_string()),
             dispatcher_url: Some("http://localhost:8001".to_string()),
+            featured_achievement_ids: Vec::new(),
         }
     }
 }

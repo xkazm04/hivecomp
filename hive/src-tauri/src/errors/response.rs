@@ -238,6 +238,7 @@ fn parse_error_code(code_str: &str) -> ErrorCode {
         "ENGINE_EXTRACTION_FAILED" => ErrorCode::EngineExtractionFailed,
         "ENGINE_UNSUPPORTED_BACKEND" => ErrorCode::EngineUnsupportedBackend,
         "ENGINE_REMOVAL_FAILED" => ErrorCode::EngineRemovalFailed,
+        "ENGINE_CHECKSUM_MISMATCH" => ErrorCode::EngineChecksumMismatch,
         "FILE_SYSTEM_DIRECTORY_CREATE_FAILED" => ErrorCode::FileSystemDirectoryCreateFailed,
         "FILE_SYSTEM_FILE_NOT_FOUND" => ErrorCode::FileSystemFileNotFound,
         "FILE_SYSTEM_READ_FAILED" => ErrorCode::FileSystemReadFailed,

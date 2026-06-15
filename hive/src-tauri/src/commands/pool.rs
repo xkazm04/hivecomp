@@ -67,7 +67,7 @@ fn convert_pool_response_to_pool(p: &PoolResponse) -> Pool {
                 .unwrap_or(0.0),
             max_members: p.config.get("max_members")
                 .and_then(|v| v.as_u64())
-                .unwrap_or(0) as u32,
+                .unwrap_or(100) as u32,
             earnings_distribution: crate::models::EarningsDistribution::default(),
             pool_fee_percent: p.config.get("pool_fee_percent")
                 .and_then(|v| v.as_f64())
@@ -235,13 +235,17 @@ pub async fn create_pool(
         return Err("Worker not authenticated. Please connect to the network first.".to_string());
     }
 
-    // Build config JSON
+    // Build config JSON. Coerce max_members=0 (Rust "unlimited" sentinel and
+    // the historical Default) to 100 so the coordinator's Pydantic `ge=1`
+    // validator accepts the request and the capacity gate doesn't lock the
+    // pool out of every join attempt.
     let config = if let Some(ref cfg) = request.config {
+        let max_members = if cfg.max_members == 0 { 100 } else { cfg.max_members };
         serde_json::json!({
             "pool_fee_percent": cfg.pool_fee_percent,
             "require_approval": cfg.require_approval,
             "min_reputation_to_join": cfg.min_reputation_to_join,
-            "max_members": cfg.max_members,
+            "max_members": max_members,
             "min_payout_credits": cfg.min_payout_credits,
             "min_vram_gb": cfg.min_vram_gb,
         })

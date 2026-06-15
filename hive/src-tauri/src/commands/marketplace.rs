@@ -93,6 +93,12 @@ pub async fn upload_marketplace_model(
     })
 }
 
+// Server-enforced bounds for model pricing. Client-supplied `min_price` / `max_price`
+// fields on ModelPricing are UX hints only and MUST NOT be used to validate the price —
+// otherwise a malicious creator can bypass them by widening their own bounds.
+const PRICE_PER_GENERATION_MIN: u32 = 10; // 0.1 cent
+const PRICE_PER_GENERATION_MAX: u32 = 10_000; // $1.00
+
 /// Update model pricing
 #[tauri::command]
 #[instrument(fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
@@ -102,14 +108,25 @@ pub async fn update_model_pricing(
 ) -> Result<(), String> {
     tracing::info!("Updating pricing for model: {} - price: {} credits", model_id, pricing.price_per_generation);
 
-    // Validate pricing
-    if pricing.price_per_generation < pricing.min_price {
-        return Err(format!("Price must be at least {} credits", pricing.min_price));
+    if pricing.price_per_generation < PRICE_PER_GENERATION_MIN {
+        return Err(format!("Price must be at least {} credits", PRICE_PER_GENERATION_MIN));
     }
-    if pricing.price_per_generation > pricing.max_price {
-        return Err(format!("Price cannot exceed {} credits", pricing.max_price));
+    if pricing.price_per_generation > PRICE_PER_GENERATION_MAX {
+        return Err(format!("Price cannot exceed {} credits", PRICE_PER_GENERATION_MAX));
     }
-    if pricing.creator_revenue_share + pricing.worker_revenue_share + pricing.platform_fee != 100 {
+
+    // Each share is u8 (no negatives), but must be individually <= 100 — otherwise the u8
+    // sum can wrap mod 256 (e.g., 200 + 100 + 56 = 100) and bypass the totals check.
+    if pricing.creator_revenue_share > 100
+        || pricing.worker_revenue_share > 100
+        || pricing.platform_fee > 100
+    {
+        return Err("Each revenue share must be between 0 and 100".to_string());
+    }
+    let total_share: u32 = pricing.creator_revenue_share as u32
+        + pricing.worker_revenue_share as u32
+        + pricing.platform_fee as u32;
+    if total_share != 100 {
         return Err("Revenue shares must sum to 100%".to_string());
     }
 
@@ -219,8 +236,21 @@ pub async fn create_ab_test(
 ) -> Result<AbTest, String> {
     tracing::info!("Creating A/B test for model: {} - name: {}", model_id, name);
 
-    // Validate traffic percentages sum to 100
-    let total_traffic: u8 = variants.iter().map(|v| v.traffic_percentage).sum();
+    if variants.is_empty() {
+        return Err("A/B test must have at least one variant".to_string());
+    }
+
+    for variant in &variants {
+        if variant.traffic_percentage < 1 || variant.traffic_percentage > 100 {
+            return Err(format!(
+                "Variant '{}' traffic_percentage must be between 1 and 100 (got {})",
+                variant.variant_id, variant.traffic_percentage
+            ));
+        }
+    }
+
+    // Sum into u32 to avoid u8 overflow (e.g., 4 variants × 64% = 256 wraps to 0)
+    let total_traffic: u32 = variants.iter().map(|v| v.traffic_percentage as u32).sum();
     if total_traffic != 100 {
         return Err("Traffic percentages must sum to 100%".to_string());
     }

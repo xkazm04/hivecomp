@@ -24,6 +24,7 @@ pub async fn check_models_exist(models: Vec<(String, String)>) -> Result<Vec<Mod
 }
 
 /// Download a model from URL with optional checksum verification and resume support
+/// If `subdirectory` is provided, the file is stored in models/<subdirectory>/ instead of models/
 #[tauri::command]
 #[instrument(skip(app, download_url), fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn download_model(
@@ -33,6 +34,7 @@ pub async fn download_model(
     download_url: String,
     expected_size: u64,
     expected_sha256: Option<String>,
+    subdirectory: Option<String>,
 ) -> Result<String, String> {
     ModelService::download_model(
         &app,
@@ -41,8 +43,38 @@ pub async fn download_model(
         &download_url,
         expected_size,
         expected_sha256.as_deref(),
+        subdirectory.as_deref(),
     )
     .await
+}
+
+/// Check if a dependency file exists in models/<subdirectory>/
+#[tauri::command]
+#[instrument(fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
+pub async fn check_dependency_exists(
+    filename: String,
+    subdirectory: String,
+) -> Result<ModelFileInfo, String> {
+    let models_dir = ModelService::get_models_directory()?;
+    let dep_dir = models_dir.join(&subdirectory);
+    let dep_path = dep_dir.join(&filename);
+
+    let exists = dep_path.exists();
+    let size_bytes = if exists {
+        std::fs::metadata(&dep_path)
+            .map(|m| m.len())
+            .unwrap_or(0)
+    } else {
+        0
+    };
+
+    Ok(ModelFileInfo {
+        id: filename.clone(),
+        filename,
+        path: dep_path.to_string_lossy().to_string(),
+        size_bytes,
+        exists,
+    })
 }
 
 /// Cancel an in-progress model download

@@ -1,0 +1,27 @@
+[package]
+name = "hive-core"
+version = "0.1.0"
+description = "Shared core library for GPU Hive workers (crypto, models, events)"
+authors = ["GPU Hive Team"]
+edition = "2021"
+
+[dependencies]
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Cryptography (E2E encryption and signature verification)
+x25519-dalek = { version = "2", features = ["static_secrets", "zeroize"] }
+ed25519-dalek = { version = "2", features = ["rand_core", "zeroize"] }
+chacha20poly1305 = "0.10"
+rand = "0.8"
+sha2 = "0.10"
+hex = "0.4"
+zeroize = "1.8"
+base64 = "0.22"
+
+# Error handling
+thiserror = "1"
+
+# Logging
+tracing = "0.1"

@@ -207,7 +207,8 @@ impl ModelService {
         Ok(results)
     }
 
-    /// Download a model from URL with optional checksum verification and resume support
+    /// Download a model from URL with optional checksum verification and resume support.
+    /// If `subdirectory` is provided, stores in models/<subdirectory>/ instead of models/.
     pub async fn download_model(
         app: &AppHandle,
         model_id: &str,
@@ -215,6 +216,7 @@ impl ModelService {
         download_url: &str,
         expected_size: u64,
         expected_sha256: Option<&str>,
+        subdirectory: Option<&str>,
     ) -> Result<String, String> {
         info!(
             "Starting download for model: {} from {}",
@@ -222,8 +224,24 @@ impl ModelService {
         );
 
         let models_dir = Self::get_models_directory()?;
-        let model_path = models_dir.join(filename);
-        let temp_path = models_dir.join(format!("{}.downloading", filename));
+        let target_dir = if let Some(subdir) = subdirectory {
+            let dir = models_dir.join(subdir);
+            if !dir.exists() {
+                std::fs::create_dir_all(&dir).map_err(|e| {
+                    AppError::directory_create_failed(
+                        &dir.to_string_lossy(),
+                        &e.to_string(),
+                        "download_model",
+                    )
+                    .to_error_string()
+                })?;
+            }
+            dir
+        } else {
+            models_dir.clone()
+        };
+        let model_path = target_dir.join(filename);
+        let temp_path = target_dir.join(format!("{}.downloading", filename));
 
         // Check if model already exists and verify checksum if provided
         if model_path.exists() {
@@ -650,6 +668,48 @@ impl ModelService {
             .to_error_string()
         })?;
         drop(file);
+
+        // Validate downloaded size BEFORE rename.
+        //
+        // The chunk loop exits as soon as the response stream ends — there is
+        // no implicit check that the body was complete. Background tab
+        // throttling, transient TCP RSTs, captive-portal interceptions, and
+        // CDN early-stream-close all produce silent truncations. With
+        // expected_sha256 = None (every entry in MODEL_CATALOG today), a
+        // truncated temp file would otherwise be renamed straight to the final
+        // filename and the user would only discover the corruption later when
+        // sd.cpp fails to load broken tensors with a cryptic error.
+        //
+        // Prefer the server-reported total_size (from content-length or
+        // content-range) but fall back to the caller-provided expected_size
+        // when the server doesn't announce a length. We emit MODEL_CORRUPTED
+        // so the outer retry loop in download_model picks this up the same
+        // way it does a bad checksum.
+        let target_size = if total_size > 0 {
+            total_size
+        } else {
+            expected_size
+        };
+        if target_size > 0 && downloaded != target_size {
+            error!(
+                "Download size mismatch for {}: got {} bytes, expected {}",
+                model_id, downloaded, target_size
+            );
+            let _ = tokio::fs::remove_file(&temp_path).await;
+            return Err(AppError::new(
+                ErrorCode::ModelCorrupted,
+                format!(
+                    "Downloaded model '{}' is truncated: got {} bytes, expected {}. \
+                     Connection may have been closed early; will retry.",
+                    model_id, downloaded, target_size
+                ),
+                "download_model",
+            )
+            .with_detail("model_id", model_id)
+            .with_detail("downloaded_bytes", downloaded.to_string())
+            .with_detail("expected_bytes", target_size.to_string())
+            .to_error_string());
+        }
 
         // Verify checksum
         if let Some(expected_hash) = expected_sha256 {

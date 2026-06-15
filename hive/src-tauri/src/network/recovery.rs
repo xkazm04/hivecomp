@@ -3,9 +3,16 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::RwLock;
 use tracing::{error, info, warn};
+
+// Re-export event types from hive-core
+pub use hive_core::events::{
+    BufferOverflowEvent, ConnectionQuality, ConnectionQualityChangedEvent,
+    JobDeclinedPoorConnectionEvent, WorkerEventEmitter,
+    BUFFER_OVERFLOW_EVENT, CONNECTION_QUALITY_CHANGED_EVENT,
+    JOB_DECLINED_POOR_CONNECTION_EVENT, LATENCY_THRESHOLD_DEGRADED_MS, LATENCY_THRESHOLD_GOOD_MS,
+};
 
 /// Configuration for exponential backoff reconnection strategy
 #[derive(Debug, Clone)]
@@ -126,27 +133,7 @@ pub enum BufferedJobStatus {
     RetryPending,
 }
 
-/// Event payload emitted when buffer overflow occurs
-#[derive(Debug, Clone, Serialize)]
-pub struct BufferOverflowEvent {
-    /// ID of the job that was dropped
-    pub dropped_job_id: String,
-    /// Whether the dropped job was successful (completed work)
-    pub was_successful: bool,
-    /// Current buffer size after dropping
-    pub buffer_size: usize,
-    /// Maximum buffer capacity
-    pub max_buffer_size: usize,
-    /// Number of jobs dropped in this session
-    pub total_dropped_this_session: u32,
-    /// Timestamp of the overflow event
-    pub timestamp: i64,
-    /// Whether the result was persisted to disk recovery queue
-    pub persisted_to_disk: bool,
-}
-
-/// Event name for buffer overflow critical alerts
-pub const BUFFER_OVERFLOW_EVENT: &str = "buffer:overflow";
+// BufferOverflowEvent and BUFFER_OVERFLOW_EVENT are re-exported from hive_core::events above
 
 /// Buffered job result waiting to be reported to coordinator
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -386,14 +373,14 @@ impl JobRecoveryManager {
     fn handle_overflow(
         &mut self,
         removed: &BufferedJobResult,
-        app_handle: Option<&AppHandle>,
+        event_emitter: Option<&dyn WorkerEventEmitter>,
     ) {
         self.overflow_drop_count += 1;
 
         // Try to persist to disk
         let persisted = self.persist_overflow_result(removed);
 
-        // Emit critical event to frontend
+        // Emit critical event
         let event = BufferOverflowEvent {
             dropped_job_id: removed.job_id.clone(),
             was_successful: removed.success,
@@ -420,33 +407,29 @@ impl JobRecoveryManager {
             );
         }
 
-        // Emit event to frontend if app handle is available
-        if let Some(app) = app_handle {
-            if let Err(e) = app.emit(BUFFER_OVERFLOW_EVENT, &event) {
-                error!("Failed to emit buffer overflow event: {}", e);
-            }
+        // Emit event via event emitter if available
+        if let Some(emitter) = event_emitter {
+            emitter.emit_buffer_overflow(&event);
         }
     }
 
     /// Buffer a successful job result for later reporting
-    ///
-    /// If `app_handle` is provided, emits a critical event when buffer overflow occurs.
     pub fn buffer_success(
         &mut self,
         job_id: String,
         generation_time_ms: u64,
         result_hash: Option<String>,
     ) {
-        self.buffer_success_with_app(job_id, generation_time_ms, result_hash, None);
+        self.buffer_success_with_emitter(job_id, generation_time_ms, result_hash, None);
     }
 
-    /// Buffer a successful job result with app handle for event emission
-    pub fn buffer_success_with_app(
+    /// Buffer a successful job result with event emitter for overflow notification
+    pub fn buffer_success_with_emitter(
         &mut self,
         job_id: String,
         generation_time_ms: u64,
         result_hash: Option<String>,
-        app_handle: Option<&AppHandle>,
+        event_emitter: Option<&dyn WorkerEventEmitter>,
     ) {
         let mut result = BufferedJobResult::new_success(job_id.clone(), generation_time_ms, result_hash);
         result.max_age_seconds = self.stale_job_timeout_seconds;
@@ -454,7 +437,7 @@ impl JobRecoveryManager {
         // Ensure we don't exceed max buffer size
         while self.buffered_results.len() >= self.max_buffered_results {
             if let Some(removed) = self.buffered_results.pop_front() {
-                self.handle_overflow(&removed, app_handle);
+                self.handle_overflow(&removed, event_emitter);
             }
         }
 
@@ -463,18 +446,16 @@ impl JobRecoveryManager {
     }
 
     /// Buffer a failed job result for later reporting
-    ///
-    /// If `app_handle` is provided, emits a critical event when buffer overflow occurs.
     pub fn buffer_failure(&mut self, job_id: String, error_message: String) {
-        self.buffer_failure_with_app(job_id, error_message, None);
+        self.buffer_failure_with_emitter(job_id, error_message, None);
     }
 
-    /// Buffer a failed job result with app handle for event emission
-    pub fn buffer_failure_with_app(
+    /// Buffer a failed job result with event emitter for overflow notification
+    pub fn buffer_failure_with_emitter(
         &mut self,
         job_id: String,
         error_message: String,
-        app_handle: Option<&AppHandle>,
+        event_emitter: Option<&dyn WorkerEventEmitter>,
     ) {
         let mut result = BufferedJobResult::new_failure(job_id.clone(), error_message);
         result.max_age_seconds = self.stale_job_timeout_seconds;
@@ -482,7 +463,7 @@ impl JobRecoveryManager {
         // Ensure we don't exceed max buffer size
         while self.buffered_results.len() >= self.max_buffered_results {
             if let Some(removed) = self.buffered_results.pop_front() {
-                self.handle_overflow(&removed, app_handle);
+                self.handle_overflow(&removed, event_emitter);
             }
         }
 
@@ -698,81 +679,8 @@ impl JobRecoveryManager {
 /// If moving average exceeds this, jobs should be declined
 pub const POOR_CONNECTION_LATENCY_THRESHOLD_MS: u64 = 5000; // 5 seconds
 
-/// Latency thresholds for connection quality assessment (in milliseconds)
-pub const LATENCY_THRESHOLD_GOOD_MS: u64 = 500; // Under 500ms = Good
-pub const LATENCY_THRESHOLD_DEGRADED_MS: u64 = 2000; // 500ms-2000ms = Degraded
-
-/// Connection quality indicator based on pong latency
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ConnectionQuality {
-    /// Connection is healthy with low latency (<500ms)
-    Good,
-    /// Connection is experiencing some delays (500ms-2000ms)
-    Degraded,
-    /// Connection is poor with high latency (>2000ms) or frequent failures
-    Poor,
-}
-
-impl ConnectionQuality {
-    /// Determine connection quality from latency in milliseconds
-    pub fn from_latency(latency_ms: u64) -> Self {
-        if latency_ms < LATENCY_THRESHOLD_GOOD_MS {
-            ConnectionQuality::Good
-        } else if latency_ms < LATENCY_THRESHOLD_DEGRADED_MS {
-            ConnectionQuality::Degraded
-        } else {
-            ConnectionQuality::Poor
-        }
-    }
-
-    /// Get a human-readable description
-    pub fn description(&self) -> &'static str {
-        match self {
-            ConnectionQuality::Good => "Connection is stable",
-            ConnectionQuality::Degraded => "Connection experiencing delays",
-            ConnectionQuality::Poor => "Connection is unstable",
-        }
-    }
-}
-
-/// Event payload for connection quality changes
-#[derive(Debug, Clone, Serialize)]
-pub struct ConnectionQualityChangedEvent {
-    /// Previous quality level
-    pub previous_quality: ConnectionQuality,
-    /// New quality level
-    pub new_quality: ConnectionQuality,
-    /// Current average latency in milliseconds
-    pub avg_latency_ms: u64,
-    /// Number of consecutive failures (if any)
-    pub consecutive_failures: u32,
-    /// Timestamp when the quality changed
-    pub timestamp: i64,
-    /// Human-readable description of the new quality
-    pub description: String,
-}
-
-/// Event name for connection quality changes
-pub const CONNECTION_QUALITY_CHANGED_EVENT: &str = "connection:quality_changed";
-
-/// Event payload emitted when a job is declined due to poor connection
-#[derive(Debug, Clone, Serialize)]
-pub struct JobDeclinedPoorConnectionEvent {
-    /// ID of the job that was declined
-    pub job_id: String,
-    /// Current average pong latency in milliseconds
-    pub avg_latency_ms: u64,
-    /// Threshold that was exceeded
-    pub threshold_ms: u64,
-    /// Number of latency samples in the moving average
-    pub sample_count: usize,
-    /// Timestamp of the decline event
-    pub timestamp: i64,
-}
-
-/// Event name for job declined due to poor connection alerts
-pub const JOB_DECLINED_POOR_CONNECTION_EVENT: &str = "job:declined_poor_connection";
+// ConnectionQuality, ConnectionQualityChangedEvent, JobDeclinedPoorConnectionEvent,
+// and related constants are re-exported from hive_core::events at the top of this file.
 
 /// Connection health tracker for monitoring connection quality
 #[derive(Debug, Clone)]

@@ -1,5 +1,4 @@
 use std::sync::Arc;
-use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, Mutex, RwLock};
 use tracing::{error, info, warn};
 
@@ -10,12 +9,14 @@ use super::messages::{
     OutgoingMessage, PayoutResponse, WorkerEarnings, WorkerRegistration,
 };
 use super::recovery::{
-    JobDeclinedPoorConnectionEvent, JobProcessingStage, RecoveryState, ReconnectionConfig,
-    JOB_DECLINED_POOR_CONNECTION_EVENT,
+    JobProcessingStage, RecoveryState, ReconnectionConfig,
 };
 use super::websocket::{ConnectionEvent, HeartbeatState, WebSocketClient};
 use crate::crypto::{SignatureError, SignatureVerificationConfig, SignatureVerifier};
 use crate::services::worker_credentials::{WorkerCredentials, WorkerCredentialsService};
+use hive_core::events::{
+    JobDeclinedPoorConnectionEvent, WorkerEventEmitter,
+};
 
 /// Error type for payload fetch operations with timeout tracking
 #[derive(Debug, Clone)]
@@ -119,8 +120,8 @@ pub struct NetworkClient {
     heartbeat_state: Arc<RwLock<HeartbeatState>>,
     /// Signature verifier for job assignment provenance
     signature_verifier: Arc<SignatureVerifier>,
-    /// App handle for emitting events to frontend
-    app_handle: Arc<RwLock<Option<AppHandle>>>,
+    /// Event emitter for delivering worker events to the host environment
+    event_emitter: Arc<dyn WorkerEventEmitter>,
 }
 
 impl NetworkClient {
@@ -154,13 +155,13 @@ impl NetworkClient {
             connection_event_rx: Arc::new(Mutex::new(None)),
             heartbeat_state: Arc::new(RwLock::new(HeartbeatState::default())),
             signature_verifier,
-            app_handle: Arc::new(RwLock::new(None)),
+            event_emitter: Arc::new(hive_core::events::NoopEventEmitter),
         }
     }
 
-    /// Set the app handle for emitting events to frontend
-    pub async fn set_app_handle(&self, app_handle: AppHandle) {
-        *self.app_handle.write().await = Some(app_handle);
+    /// Set the event emitter for delivering worker events to the host
+    pub fn set_event_emitter(&mut self, emitter: Arc<dyn WorkerEventEmitter>) {
+        self.event_emitter = emitter;
     }
 
     /// Check if worker is registered
@@ -405,25 +406,24 @@ impl NetworkClient {
 
         // Start WebSocket with shared recovery state and heartbeat state
         // WebSocket connects to the dispatcher service, not the API server
-        let ws_client = WebSocketClient::with_states(
+        let mut ws_client = WebSocketClient::with_states(
             self.dispatcher_url.clone(),
             credentials.auth_token,
             self.recovery_state.clone(),
             self.heartbeat_state.clone(),
         );
 
-        // Set app handle for frontend event emission if available
-        if let Some(ref app) = *self.app_handle.read().await {
-            ws_client.set_app_handle(app.clone()).await;
-        }
+        // Pass event emitter to WebSocket client
+        ws_client.set_event_emitter(self.event_emitter.clone());
 
         let connection_status = self.connection_status.clone();
 
-        // Spawn the main WebSocket task
+        // Spawn the main WebSocket task.
+        // Status transitions to Connected exclusively via ConnectionEvent::Connected
+        // below — writing it here would lie during the connect_async window and
+        // route report_completion/report_failure through the direct-send path
+        // before any traffic can flow.
         tokio::spawn(async move {
-            // Update to connected when WebSocket connects
-            *connection_status.write().await = ClientConnectionStatus::Connected;
-
             ws_client
                 .run_with_events(outgoing_rx, incoming_tx, shutdown_rx, Some(event_tx))
                 .await;
@@ -659,12 +659,8 @@ impl NetworkClient {
             timestamp: chrono::Utc::now().timestamp(),
         };
 
-        // Emit event to frontend if app handle is available
-        if let Some(app) = self.app_handle.read().await.as_ref() {
-            if let Err(e) = app.emit(JOB_DECLINED_POOR_CONNECTION_EVENT, &event) {
-                error!("Failed to emit job declined event: {}", e);
-            }
-        }
+        // Emit event via event emitter
+        self.event_emitter.emit_job_declined_poor_connection(&event);
 
         Err(format!(
             "Connection quality too poor for job acceptance: avg latency {}ms exceeds threshold {}ms",

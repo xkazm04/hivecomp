@@ -2,17 +2,19 @@ use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tauri::{AppHandle, Emitter};
 use tokio::sync::{mpsc, RwLock};
-use tokio_tungstenite::{connect_async, tungstenite::protocol::Message};
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::protocol::{Message, WebSocketConfig},
+};
 use tracing::{error, info, warn};
 
 use super::messages::{IncomingMessage, OutgoingMessage};
-use super::recovery::{
-    ConnectionQuality, ConnectionQualityChangedEvent, RecoveryState, ReconnectionConfig,
-    CONNECTION_QUALITY_CHANGED_EVENT,
+use super::recovery::{RecoveryState, ReconnectionConfig};
+use hive_core::events::{
+    ConnectionQuality, ConnectionQualityChangedEvent, WorkerAvailabilityMismatchPayload,
+    WorkerEventEmitter,
 };
-use crate::events::{event_names, WorkerAvailabilityMismatchPayload};
 
 /// Heartbeat state shared with WebSocket for accurate reporting
 #[derive(Debug, Clone)]
@@ -97,8 +99,8 @@ pub struct WebSocketClient {
     recovery_state: Arc<RecoveryState>,
     /// Shared heartbeat state for accurate reporting to coordinator
     heartbeat_state: Arc<RwLock<HeartbeatState>>,
-    /// Optional app handle for emitting frontend events
-    app_handle: Arc<RwLock<Option<AppHandle>>>,
+    /// Event emitter for delivering worker events to the host environment
+    event_emitter: Arc<dyn WorkerEventEmitter>,
     /// Counter for availability mismatch occurrences in this session
     mismatch_count: Arc<AtomicU32>,
 }
@@ -118,7 +120,7 @@ impl WebSocketClient {
             auth_token,
             recovery_state: Arc::new(RecoveryState::new(recovery_config, 300)),
             heartbeat_state: Arc::new(RwLock::new(HeartbeatState::default())),
-            app_handle: Arc::new(RwLock::new(None)),
+            event_emitter: Arc::new(hive_core::events::NoopEventEmitter),
             mismatch_count: Arc::new(AtomicU32::new(0)),
         }
     }
@@ -133,7 +135,7 @@ impl WebSocketClient {
             auth_token,
             recovery_state,
             heartbeat_state: Arc::new(RwLock::new(HeartbeatState::default())),
-            app_handle: Arc::new(RwLock::new(None)),
+            event_emitter: Arc::new(hive_core::events::NoopEventEmitter),
             mismatch_count: Arc::new(AtomicU32::new(0)),
         }
     }
@@ -150,19 +152,19 @@ impl WebSocketClient {
             auth_token,
             recovery_state,
             heartbeat_state,
-            app_handle: Arc::new(RwLock::new(None)),
+            event_emitter: Arc::new(hive_core::events::NoopEventEmitter),
             mismatch_count: Arc::new(AtomicU32::new(0)),
         }
     }
 
-    /// Set the app handle for emitting frontend events
-    pub async fn set_app_handle(&self, app_handle: AppHandle) {
-        *self.app_handle.write().await = Some(app_handle);
+    /// Set the event emitter for delivering worker events to the host
+    pub fn set_event_emitter(&mut self, emitter: Arc<dyn WorkerEventEmitter>) {
+        self.event_emitter = emitter;
     }
 
-    /// Get the app handle for external use
-    pub fn get_app_handle(&self) -> Arc<RwLock<Option<AppHandle>>> {
-        self.app_handle.clone()
+    /// Get a clone of the event emitter
+    pub fn get_event_emitter(&self) -> Arc<dyn WorkerEventEmitter> {
+        self.event_emitter.clone()
     }
 
     /// Get the recovery state for external access
@@ -284,7 +286,17 @@ impl WebSocketClient {
 
         info!("Connecting to WebSocket: {}", self.coordinator_url);
 
-        let (ws_stream, _) = connect_async(&ws_url).await?;
+        // Cap message/frame size aggressively. Largest legitimate coordinator
+        // message (signed job assignment with embedded developer pubkey) is
+        // well under 8KB; 256 KiB leaves headroom while making OOM via
+        // oversized frames from a buggy or compromised coordinator impossible.
+        let ws_config = WebSocketConfig {
+            max_message_size: Some(256 * 1024),
+            max_frame_size: Some(256 * 1024),
+            ..Default::default()
+        };
+
+        let (ws_stream, _) = connect_async_with_config(&ws_url, Some(ws_config), false).await?;
         let (mut write, mut read) = ws_stream.split();
 
         info!("WebSocket connected");
@@ -356,8 +368,8 @@ impl WebSocketClient {
                             drop(health_tracker);
 
                             if current_quality != last_connection_quality {
-                                // Emit connection quality change event to frontend
-                                if let Some(ref app) = *self.app_handle.read().await {
+                                // Emit connection quality change event
+                                {
                                     let health_tracker = self.recovery_state.health_tracker.read().await;
                                     let avg_latency = health_tracker.pong_latency_moving_average().unwrap_or(0);
                                     let consecutive_failures = health_tracker.consecutive_failures();
@@ -375,14 +387,11 @@ impl WebSocketClient {
                                         description: current_quality.description().to_string(),
                                     };
 
-                                    if let Err(e) = app.emit(CONNECTION_QUALITY_CHANGED_EVENT, &event) {
-                                        error!("Failed to emit connection quality change event: {}", e);
-                                    } else {
-                                        info!(
-                                            "Connection quality changed: {:?} -> {:?} (avg latency: {}ms)",
-                                            last_connection_quality, current_quality, avg_latency
-                                        );
-                                    }
+                                    self.event_emitter.emit_connection_quality_changed(&event);
+                                    info!(
+                                        "Connection quality changed: {:?} -> {:?} (avg latency: {}ms)",
+                                        last_connection_quality, current_quality, avg_latency
+                                    );
                                 }
 
                                 last_connection_quality = current_quality;
@@ -431,8 +440,8 @@ impl WebSocketClient {
                         // Increment mismatch counter and emit UI event
                         let count = self.mismatch_count.fetch_add(1, Ordering::SeqCst) + 1;
 
-                        // Emit frontend event to alert user about the mismatch
-                        if let Some(ref app) = *self.app_handle.read().await {
+                        // Emit event to alert about the mismatch
+                        {
                             let timestamp = SystemTime::now()
                                 .duration_since(UNIX_EPOCH)
                                 .unwrap_or_default()
@@ -452,9 +461,7 @@ impl WebSocketClient {
                                 occurrence_count: count,
                             };
 
-                            if let Err(emit_err) = app.emit(event_names::WORKER_AVAILABILITY_MISMATCH, &payload) {
-                                error!("Failed to emit worker availability mismatch event: {}", emit_err);
-                            }
+                            self.event_emitter.emit_worker_availability_mismatch(&payload);
                         }
 
                         // Send as unavailable if validation fails
@@ -521,28 +528,23 @@ impl WebSocketClient {
 
                     // Check if quality degraded due to failures (quality changes mid-interval)
                     if current_quality != last_connection_quality {
-                        if let Some(ref app) = *self.app_handle.read().await {
-                            let event = ConnectionQualityChangedEvent {
-                                previous_quality: last_connection_quality,
-                                new_quality: current_quality,
-                                avg_latency_ms: avg_latency,
-                                consecutive_failures,
-                                timestamp: SystemTime::now()
-                                    .duration_since(UNIX_EPOCH)
-                                    .unwrap_or_default()
-                                    .as_secs() as i64,
-                                description: current_quality.description().to_string(),
-                            };
+                        let event = ConnectionQualityChangedEvent {
+                            previous_quality: last_connection_quality,
+                            new_quality: current_quality,
+                            avg_latency_ms: avg_latency,
+                            consecutive_failures,
+                            timestamp: SystemTime::now()
+                                .duration_since(UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_secs() as i64,
+                            description: current_quality.description().to_string(),
+                        };
 
-                            if let Err(e) = app.emit(CONNECTION_QUALITY_CHANGED_EVENT, &event) {
-                                error!("Failed to emit connection quality change event: {}", e);
-                            } else {
-                                warn!(
-                                    "Connection quality degraded: {:?} -> {:?} (consecutive failures: {})",
-                                    last_connection_quality, current_quality, consecutive_failures
-                                );
-                            }
-                        }
+                        self.event_emitter.emit_connection_quality_changed(&event);
+                        warn!(
+                            "Connection quality degraded: {:?} -> {:?} (consecutive failures: {})",
+                            last_connection_quality, current_quality, consecutive_failures
+                        );
                         last_connection_quality = current_quality;
                     }
                 }

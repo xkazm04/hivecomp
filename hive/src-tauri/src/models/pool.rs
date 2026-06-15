@@ -92,7 +92,9 @@ impl Default for EarningsDistribution {
 pub struct PoolConfig {
     /// Minimum reputation score to join
     pub min_reputation_to_join: f64,
-    /// Maximum members allowed (0 = unlimited)
+    /// Maximum members allowed. Coordinator treats 0 as unlimited, but the
+    /// Rust default and create path use 100 to match the coordinator's
+    /// `PoolConfig` Pydantic default and avoid a `>= max_members` lockout.
     pub max_members: u32,
     /// Earnings distribution model
     pub earnings_distribution: EarningsDistribution,
@@ -114,7 +116,7 @@ impl Default for PoolConfig {
     fn default() -> Self {
         Self {
             min_reputation_to_join: 0.0,
-            max_members: 0,
+            max_members: 100,
             earnings_distribution: EarningsDistribution::default(),
             pool_fee_percent: 5.0,
             min_payout_credits: 10.0,

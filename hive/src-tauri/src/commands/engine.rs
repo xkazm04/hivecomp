@@ -1,6 +1,7 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Emitter};
 use futures::StreamExt;
+use sha2::{Digest, Sha256};
 use specta::Type;
 use tracing::instrument;
 
@@ -29,6 +30,19 @@ impl GpuBackend {
             GpuBackend::Cuda => SDCPP_CUDA_URL,
             GpuBackend::Rocm => SDCPP_ROCM_URL,
             GpuBackend::Vulkan => SDCPP_VULKAN_URL,
+        }
+    }
+
+    /// Expected SHA-256 hash of the downloaded zip artifact (lowercase hex).
+    /// Empty string means "no hash pinned for this version" — verification is
+    /// skipped with a loud warning. Always populate these alongside any bump
+    /// of `SDCPP_VERSION`/`SDCPP_*_URL` so a tampered or MITMed download cannot
+    /// silently install a malicious native binary that runs every job.
+    fn expected_sha256(&self) -> &'static str {
+        match self {
+            GpuBackend::Cuda => SDCPP_CUDA_SHA256,
+            GpuBackend::Rocm => SDCPP_ROCM_SHA256,
+            GpuBackend::Vulkan => SDCPP_VULKAN_SHA256,
         }
     }
 }
@@ -71,11 +85,22 @@ pub struct BackendInfo {
     pub supported_gpus: String,
 }
 
-// sd.cpp release info - update these when new versions are released
+// sd.cpp release info - update these when new versions are released.
+// IMPORTANT: when bumping SDCPP_VERSION / SDCPP_*_URL, also recompute the
+// SHA-256 of each downloaded zip and update SDCPP_*_SHA256 below. Leaving a
+// hash empty disables integrity verification for that backend and is only
+// acceptable as a transitional placeholder.
 const SDCPP_VERSION: &str = "master-406-d939f6e";
 const SDCPP_CUDA_URL: &str = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-406-d939f6e/sd-master-d939f6e-bin-win-cuda12-x64.zip";
 const SDCPP_ROCM_URL: &str = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-406-d939f6e/sd-master-d939f6e-bin-win-rocm-x64.zip";
 const SDCPP_VULKAN_URL: &str = "https://github.com/leejet/stable-diffusion.cpp/releases/download/master-406-d939f6e/sd-master-d939f6e-bin-win-vulkan-x64.zip";
+// SHA-256 of the release zip artifacts (lowercase hex, no prefix).
+// Compute via: `sha256sum <file>` or `Get-FileHash -Algorithm SHA256 <file>`.
+// Empty = unpinned (verification skipped with a warning) — populate before
+// any tagged release.
+const SDCPP_CUDA_SHA256: &str = "";
+const SDCPP_ROCM_SHA256: &str = "";
+const SDCPP_VULKAN_SHA256: &str = "";
 const SDCPP_ESTIMATED_SIZE: u64 = 300_000_000; // ~300MB estimated
 
 /// Get the bin directory path for storing binaries
@@ -123,6 +148,47 @@ fn write_backend_marker(backend: &str) -> Result<(), String> {
         ).to_error_string())
 }
 
+/// Sweep all *.dll files from the bin directory.
+///
+/// Reused by `remove_engine` and by `download_engine` before extracting a
+/// fresh backend. Without this purge, switching backends (e.g. CUDA→Vulkan)
+/// would drop the new `sd.exe` next to the previous backend's runtime DLLs
+/// (cudart, hipblas, vulkan loader) — at launch the binary then either fails
+/// with "DLL not found" or silently links the wrong runtime and crashes
+/// mid-inference.
+async fn purge_bin_dlls(bin_dir: &Path) {
+    let mut entries = match tokio::fs::read_dir(bin_dir).await {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("dll") {
+            if let Err(e) = tokio::fs::remove_file(&path).await {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to remove stale DLL");
+            }
+        }
+    }
+}
+
+/// Remove leftover `*.downloading` temp files from a previously aborted run.
+/// A network error or crash mid-download leaves a partial file that would
+/// otherwise persist until the next successful download renames over it.
+async fn purge_stale_downloads(bin_dir: &Path) {
+    let mut entries = match tokio::fs::read_dir(bin_dir).await {
+        Ok(e) => e,
+        Err(_) => return,
+    };
+    while let Ok(Some(entry)) = entries.next_entry().await {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("downloading") {
+            if let Err(e) = tokio::fs::remove_file(&path).await {
+                tracing::warn!(path = %path.display(), error = %e, "Failed to remove stale .downloading temp file");
+            }
+        }
+    }
+}
+
 /// Check if sd.cpp engine is installed
 #[tauri::command]
 #[instrument(fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
@@ -147,11 +213,16 @@ pub async fn check_engine_installed() -> Result<EngineStatus, String> {
 #[tauri::command]
 #[instrument(fields(request_id = %uuid::Uuid::new_v4().to_string()[..8]))]
 pub async fn get_engine_download_info(gpu_vendor: Option<String>) -> Result<EngineDownloadInfo, String> {
-    // Determine recommended backend based on GPU vendor
-    let recommended = match gpu_vendor.as_deref() {
-        Some(v) if v.to_lowercase().contains("nvidia") => "cuda",
-        Some(v) if v.to_lowercase().contains("amd") => "rocm",
-        Some(v) if v.to_lowercase().contains("intel") => "vulkan",
+    // Match on the normalized vendor enum produced by StepGpuDetection
+    // (lowercase nvidia/amd/intel/unknown). Substring matching against the freeform
+    // GPU name silently misroutes hardware (e.g. RTX cards reporting only "GeForce
+    // RTX 4090" without "nvidia" fell through to Vulkan, losing 3-10x throughput).
+    let normalized = gpu_vendor.as_deref().map(|v| v.trim().to_lowercase());
+    let recommended = match normalized.as_deref() {
+        Some("nvidia") => "cuda",
+        Some("amd") => "rocm",
+        Some("intel") => "vulkan",
+        Some("unknown") => "vulkan",
         _ => "vulkan", // Default to Vulkan as it's most universal
     };
 
@@ -208,9 +279,14 @@ pub async fn download_engine(app: AppHandle, backend: Option<String>) -> Result<
                 return Ok(sd_binary.to_string_lossy().to_string());
             }
         }
-        // Different backend requested, remove old installation
-        let _ = tokio::fs::remove_file(&sd_binary).await;
+        // Different backend requested — full cleanup happens just before
+        // extraction so a failed download doesn't leave the worker with no
+        // engine at all.
     }
+
+    // Clear any half-finished downloads from a prior aborted run so they
+    // can't be mistaken for valid artifacts later.
+    purge_stale_downloads(&bin_dir).await;
 
     let download_url = gpu_backend.download_url();
 
@@ -258,6 +334,7 @@ pub async fn download_engine(app: AppHandle, backend: Option<String>) -> Result<
     let mut last_emit_time = std::time::Instant::now();
     let mut last_downloaded: u64 = 0;
     let mut stream = response.bytes_stream();
+    let mut hasher = Sha256::new();
 
     while let Some(chunk_result) = stream.next().await {
         let chunk = chunk_result.map_err(|e| AppError::engine_download_failed(backend_name, &e.to_string(), "download_engine").to_error_string())?;
@@ -267,6 +344,7 @@ pub async fn download_engine(app: AppHandle, backend: Option<String>) -> Result<
             .await
             .map_err(|e| AppError::file_write_failed(&temp_zip_path.to_string_lossy(), &e.to_string(), "download_engine").to_error_string())?;
 
+        hasher.update(&chunk);
         downloaded += chunk.len() as u64;
 
         // Emit progress every 100ms
@@ -299,6 +377,50 @@ pub async fn download_engine(app: AppHandle, backend: Option<String>) -> Result<
     file.flush().await.map_err(|e| AppError::file_write_failed(&temp_zip_path.to_string_lossy(), &e.to_string(), "download_engine").to_error_string())?;
     drop(file);
 
+    // Integrity check: verify the SHA-256 of the downloaded zip against the
+    // hash pinned alongside SDCPP_VERSION. This protects against a compromised
+    // mirror, MITM on a corporate proxy, or hijack of the upstream release
+    // artifact — any of which would otherwise silently install a malicious
+    // native binary that this worker executes on every job.
+    let actual_sha256 = hex::encode(hasher.finalize());
+    let expected_sha256 = gpu_backend.expected_sha256();
+    if expected_sha256.is_empty() {
+        tracing::warn!(
+            backend = %backend_name,
+            sha256 = %actual_sha256,
+            "Engine binary integrity check skipped: no SHA-256 pinned for this backend. \
+             Populate SDCPP_*_SHA256 in commands/engine.rs to enable verification."
+        );
+    } else if !expected_sha256.eq_ignore_ascii_case(&actual_sha256) {
+        tracing::error!(
+            backend = %backend_name,
+            expected = %expected_sha256,
+            actual = %actual_sha256,
+            "Engine binary integrity check FAILED — aborting install and deleting temp file"
+        );
+        let _ = tokio::fs::remove_file(&temp_zip_path).await;
+        let _ = app.emit("engine-download-progress", EngineDownloadProgress {
+            downloaded_bytes: downloaded,
+            total_bytes: total_size,
+            speed_bps: 0,
+            progress_percent: 0.0,
+            stage: "error".to_string(),
+            message: "Integrity check failed — download rejected".to_string(),
+        });
+        return Err(AppError::engine_checksum_mismatch(
+            backend_name,
+            expected_sha256,
+            &actual_sha256,
+        )
+        .to_error_string());
+    } else {
+        tracing::info!(
+            backend = %backend_name,
+            sha256 = %actual_sha256,
+            "Engine binary integrity check passed"
+        );
+    }
+
     // Rename temp file to final name
     tokio::fs::rename(&temp_zip_path, &zip_path)
         .await
@@ -313,6 +435,12 @@ pub async fn download_engine(app: AppHandle, backend: Option<String>) -> Result<
         stage: "extracting".to_string(),
         message: "Extracting binary...".to_string(),
     });
+
+    // Wipe any prior backend's binary + DLLs immediately before extracting the
+    // new ones. Deferred until after the download + integrity check succeed so
+    // a network failure can't strand the worker with no engine at all.
+    let _ = tokio::fs::remove_file(&sd_binary).await;
+    purge_bin_dlls(&bin_dir).await;
 
     // Extract the zip file
     let bin_dir_clone = bin_dir.clone();
@@ -430,17 +558,9 @@ pub async fn remove_engine() -> Result<(), String> {
         let _ = tokio::fs::remove_file(&marker_path).await;
     }
 
-    // Remove any DLLs
-    if let Ok(mut entries) = tokio::fs::read_dir(&bin_dir).await {
-        while let Ok(Some(entry)) = entries.next_entry().await {
-            let path = entry.path();
-            if let Some(ext) = path.extension() {
-                if ext == "dll" {
-                    let _ = tokio::fs::remove_file(&path).await;
-                }
-            }
-        }
-    }
+    // Remove any DLLs and leftover download temp files
+    purge_bin_dlls(&bin_dir).await;
+    purge_stale_downloads(&bin_dir).await;
 
     Ok(())
 }

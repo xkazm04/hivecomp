@@ -1,0 +1,45 @@
+[package]
+name = "hive-serverless-gateway"
+version = "0.1.0"
+description = "Serverless gateway worker for GPU Hive - routes jobs to DO Gradient AI (fal-ai)"
+authors = ["GPU Hive Team"]
+edition = "2021"
+
+[[bin]]
+name = "hive-serverless-gateway"
+path = "src/main.rs"
+
+[dependencies]
+# Async runtime
+tokio = { version = "1", features = ["full", "sync", "time", "macros", "rt-multi-thread", "signal"] }
+
+# HTTP client (for DO Gradient API + coordinator registration)
+reqwest = { version = "0.12", features = ["json"] }
+
+# WebSocket client
+tokio-tungstenite = { version = "0.24", features = ["native-tls"] }
+futures-util = "0.3"
+
+# Serialization
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# HTTP server (health check)
+axum = "0.7"
+
+# Logging
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+
+# UUID
+uuid = { version = "1", features = ["v4"] }
+
+# Date/time
+chrono = { version = "0.4", features = ["serde"] }
+
+# Base64 encoding (for image data)
+base64 = "0.22"
+
+# SHA-256 hashing (for result hash)
+sha2 = "0.10"
+hex = "0.4"

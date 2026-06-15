@@ -29,6 +29,10 @@ pub const HEADER_SIZE: usize = 9;
 /// Maximum chunk size for binary data (64KB).
 pub const MAX_CHUNK_SIZE: usize = 65536;
 
+/// Maximum number of chunks allowed in a single reassembly stream.
+/// Bounds peak reassembler memory to MAX_TOTAL_CHUNKS * MAX_CHUNK_SIZE (= 256 MiB).
+pub const MAX_TOTAL_CHUNKS: u32 = 4096;
+
 /// Message type identifiers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
@@ -340,14 +344,70 @@ impl ChunkReassembler {
     }
 
     /// Add a chunk to the reassembler.
-    pub fn add_chunk(&mut self, index: u32, data: Vec<u8>) {
+    ///
+    /// Rejects chunks until `set_expected_total` has been called, refuses indices
+    /// at or beyond the declared total, refuses oversized payloads, and refuses
+    /// duplicate indices. Together these guarantee peak memory is bounded by
+    /// `expected_total * MAX_CHUNK_SIZE`.
+    pub fn add_chunk(&mut self, index: u32, data: Vec<u8>) -> Result<(), ProtocolError> {
+        let expected = self.expected_total.ok_or_else(|| {
+            ProtocolError::InvalidPayload(
+                "Cannot add chunk before expected_total is set".into(),
+            )
+        })?;
+
+        if index >= expected {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "Chunk index {} out of bounds (expected_total={})",
+                index, expected
+            )));
+        }
+
+        if data.len() > MAX_CHUNK_SIZE {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "Chunk size {} exceeds MAX_CHUNK_SIZE {}",
+                data.len(),
+                MAX_CHUNK_SIZE
+            )));
+        }
+
+        if self.chunks.contains_key(&index) {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "Duplicate chunk at index {}",
+                index
+            )));
+        }
+
         self.total_bytes += data.len();
         self.chunks.insert(index, data);
+        Ok(())
     }
 
     /// Set the expected total number of chunks.
-    pub fn set_expected_total(&mut self, total: u32) {
+    ///
+    /// Rejects values exceeding `MAX_TOTAL_CHUNKS` and refuses to overwrite a
+    /// previously-set total with a different value. Must be called before
+    /// `add_chunk`.
+    pub fn set_expected_total(&mut self, total: u32) -> Result<(), ProtocolError> {
+        if total > MAX_TOTAL_CHUNKS {
+            return Err(ProtocolError::InvalidPayload(format!(
+                "Expected total {} exceeds MAX_TOTAL_CHUNKS {}",
+                total, MAX_TOTAL_CHUNKS
+            )));
+        }
+
+        if let Some(existing) = self.expected_total {
+            if existing != total {
+                return Err(ProtocolError::InvalidPayload(format!(
+                    "Expected total already set to {}, cannot change to {}",
+                    existing, total
+                )));
+            }
+            return Ok(());
+        }
+
         self.expected_total = Some(total);
+        Ok(())
     }
 
     /// Get the number of chunks received.
@@ -503,18 +563,86 @@ mod tests {
         let chunks: Vec<_> = ChunkIterator::new(&original, 30).collect();
 
         let mut reassembler = ChunkReassembler::new();
+        reassembler.set_expected_total(4).unwrap();
 
         // Add chunks out of order
-        reassembler.add_chunk(2, chunks[2].data.to_vec());
-        reassembler.add_chunk(0, chunks[0].data.to_vec());
-        reassembler.add_chunk(3, chunks[3].data.to_vec());
-        reassembler.add_chunk(1, chunks[1].data.to_vec());
-        reassembler.set_expected_total(4);
+        reassembler.add_chunk(2, chunks[2].data.to_vec()).unwrap();
+        reassembler.add_chunk(0, chunks[0].data.to_vec()).unwrap();
+        reassembler.add_chunk(3, chunks[3].data.to_vec()).unwrap();
+        reassembler.add_chunk(1, chunks[1].data.to_vec()).unwrap();
 
         assert!(reassembler.is_complete());
 
         let result = reassembler.reassemble().unwrap();
         assert_eq!(result, original);
+    }
+
+    #[test]
+    fn test_chunk_reassembler_rejects_chunk_before_total() {
+        let mut reassembler = ChunkReassembler::new();
+        let result = reassembler.add_chunk(0, vec![1, 2, 3]);
+        assert!(result.is_err());
+        assert_eq!(reassembler.received_count(), 0);
+        assert_eq!(reassembler.total_bytes(), 0);
+    }
+
+    #[test]
+    fn test_chunk_reassembler_rejects_index_out_of_bounds() {
+        let mut reassembler = ChunkReassembler::new();
+        reassembler.set_expected_total(4).unwrap();
+
+        // index == expected_total is out of bounds
+        assert!(reassembler.add_chunk(4, vec![1, 2, 3]).is_err());
+        // far-out sparse index would balloon a HashMap without this check
+        assert!(reassembler.add_chunk(1_000_000, vec![1, 2, 3]).is_err());
+        assert_eq!(reassembler.received_count(), 0);
+        assert_eq!(reassembler.total_bytes(), 0);
+    }
+
+    #[test]
+    fn test_chunk_reassembler_rejects_oversized_chunk() {
+        let mut reassembler = ChunkReassembler::new();
+        reassembler.set_expected_total(2).unwrap();
+
+        let oversized = vec![0u8; MAX_CHUNK_SIZE + 1];
+        assert!(reassembler.add_chunk(0, oversized).is_err());
+        assert_eq!(reassembler.total_bytes(), 0);
+    }
+
+    #[test]
+    fn test_chunk_reassembler_rejects_duplicate_index() {
+        let mut reassembler = ChunkReassembler::new();
+        reassembler.set_expected_total(2).unwrap();
+        reassembler.add_chunk(0, vec![1, 2, 3]).unwrap();
+
+        // duplicate must be rejected and must not double-count total_bytes
+        assert!(reassembler.add_chunk(0, vec![4, 5, 6, 7]).is_err());
+        assert_eq!(reassembler.received_count(), 1);
+        assert_eq!(reassembler.total_bytes(), 3);
+    }
+
+    #[test]
+    fn test_chunk_reassembler_rejects_huge_expected_total() {
+        let mut reassembler = ChunkReassembler::new();
+        assert!(reassembler.set_expected_total(MAX_TOTAL_CHUNKS + 1).is_err());
+        assert!(reassembler.set_expected_total(u32::MAX).is_err());
+    }
+
+    #[test]
+    fn test_chunk_reassembler_memory_bound() {
+        // Even when an attacker tries to flood with chunks, total memory is bounded
+        // by expected_total * MAX_CHUNK_SIZE.
+        let mut reassembler = ChunkReassembler::new();
+        reassembler.set_expected_total(4).unwrap();
+        for i in 0..4 {
+            reassembler.add_chunk(i, vec![0u8; 32]).unwrap();
+        }
+        // attempts beyond the expected window are refused
+        assert!(reassembler.add_chunk(4, vec![0u8; 32]).is_err());
+        assert!(reassembler.add_chunk(u32::MAX, vec![0u8; 32]).is_err());
+
+        assert!(reassembler.is_complete());
+        assert!(reassembler.total_bytes() <= 4 * MAX_CHUNK_SIZE);
     }
 
     #[test]

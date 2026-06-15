@@ -589,7 +589,7 @@ impl HttpClient {
         let mut url = "/v1/workers/me/jobs".to_string();
         let mut query_parts = Vec::new();
         if let Some(s) = status {
-            query_parts.push(format!("status={}", s));
+            query_parts.push(format!("status_filter={}", s));
         }
         if let Some(l) = limit {
             query_parts.push(format!("limit={}", l));

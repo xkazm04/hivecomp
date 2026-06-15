@@ -1,9 +1,44 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::State;
-use tracing::info;
+use tracing::{info, warn};
 
 use crate::state::AppState;
+
+/// Fallback "now" used when the system clock is before UNIX_EPOCH (e.g. a
+/// cold boot before NTP sync, a dead CMOS battery, or VM clock drift).
+///
+/// 2024-01-01T00:00:00Z in milliseconds. Picked so the reputation UI renders
+/// sensible dates even when the wall-clock is wildly wrong, and so
+/// `member_since` arithmetic never underflows.
+const FALLBACK_NOW_MILLIS: u64 = 1_704_067_200_000;
+
+/// Cutoff for the `early_adopter` achievement. Workers whose `member_since`
+/// timestamp precedes this date earned the badge by joining during beta.
+///
+/// 2026-07-01T00:00:00Z in milliseconds.
+const BETA_PERIOD_END_MILLIS: u64 = 1_782_864_000_000;
+
+/// Get current Unix time in milliseconds, with a sane fallback.
+///
+/// `SystemTime::now().duration_since(UNIX_EPOCH)` returns `Err` when the
+/// clock is set to a date before 1970. The previous code used
+/// `unwrap_or_default()`, which yielded `Duration::ZERO` → `now_millis = 0`,
+/// and subsequent `now_millis - SIXTY_DAYS_MS` underflowed `u64`
+/// (panic in debug, wrap to ~1.8e19 in release — 580M years in the future).
+fn current_unix_millis() -> u64 {
+    match std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_millis() as u64,
+        Err(_) => {
+            warn!(
+                "System clock is before UNIX_EPOCH — falling back to {} ms. \
+                 Check NTP / CMOS battery.",
+                FALLBACK_NOW_MILLIS
+            );
+            FALLBACK_NOW_MILLIS
+        }
+    }
+}
 
 /// Achievement category types
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Type)]
@@ -53,6 +88,13 @@ pub struct Achievement {
     pub requirement: f32,
     pub current_value: f32,
     pub points: u32,
+    /// Network rarity: percentage of active workers holding this achievement (0-100).
+    /// None when rarity data hasn't been computed yet.
+    #[serde(default)]
+    pub rarity_percent: Option<f32>,
+    /// True when fewer than 5% of workers hold this achievement.
+    #[serde(default)]
+    pub is_rare: bool,
 }
 
 /// Feedback from a job requester
@@ -121,6 +163,59 @@ pub struct PublicProfileSummary {
     pub specialization_models: Vec<String>,
     pub is_online: bool,
     pub last_active_at: Option<u64>,
+    /// Achievement IDs pinned to the top of the public profile (ordered, max 5).
+    /// Empty when auto-suggestion should pick rare unlocked badges instead.
+    #[serde(default)]
+    pub featured_achievement_ids: Vec<String>,
+}
+
+/// Maximum number of achievements a worker can pin to their profile.
+pub const MAX_FEATURED_ACHIEVEMENTS: usize = 5;
+
+/// Rarity threshold below which an achievement is considered "rare" (held by < 5% of workers).
+pub const RARE_THRESHOLD_PERCENT: f32 = 5.0;
+
+/// Assign a mock rarity percent to an achievement based on its tier.
+///
+/// In production these values would be aggregated from coordinator-side
+/// unlock counts (see `worker_selector.achievement_rarity`). The tier-based
+/// fallback keeps the UI usable when the coordinator hasn't yet supplied data.
+fn rarity_for_tier(tier: &AchievementTier) -> f32 {
+    match tier {
+        AchievementTier::Bronze => 68.0,
+        AchievementTier::Silver => 32.0,
+        AchievementTier::Gold => 14.0,
+        AchievementTier::Platinum => 4.5,
+        AchievementTier::Diamond => 0.8,
+    }
+}
+
+/// Annotate achievements with rarity metadata in-place.
+fn annotate_rarity(achievements: &mut [Achievement]) {
+    for a in achievements.iter_mut() {
+        let pct = rarity_for_tier(&a.tier);
+        a.rarity_percent = Some(pct);
+        a.is_rare = pct < RARE_THRESHOLD_PERCENT;
+    }
+}
+
+/// Auto-suggest featured achievement IDs when the worker hasn't pinned any.
+///
+/// Picks up to MAX_FEATURED_ACHIEVEMENTS unlocked badges sorted by rarity
+/// (rarest first), so a newcomer with a single rare unlock still gets a
+/// flattering hero row instead of an empty slot strip.
+fn suggest_featured(achievements: &[Achievement]) -> Vec<String> {
+    let mut unlocked: Vec<&Achievement> = achievements.iter().filter(|a| a.unlocked).collect();
+    unlocked.sort_by(|a, b| {
+        let ra = a.rarity_percent.unwrap_or(100.0);
+        let rb = b.rarity_percent.unwrap_or(100.0);
+        ra.partial_cmp(&rb).unwrap_or(std::cmp::Ordering::Equal)
+    });
+    unlocked
+        .into_iter()
+        .take(MAX_FEATURED_ACHIEVEMENTS)
+        .map(|a| a.id.clone())
+        .collect()
 }
 
 /// Get tier from score
@@ -194,6 +289,8 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
             requirement,
             current_value: current,
             points,
+            rarity_percent: None,
+            is_rare: false,
         });
     }
 
@@ -223,6 +320,89 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
             requirement: req,
             current_value: current,
             points,
+            rarity_percent: None,
+            is_rare: false,
+        });
+    }
+
+    // SLA reliability achievements (uptime-based, distinct icons/tiering from
+    // the plain uptime ladder above).
+    let sla_milestones: [(&str, &str, &str, f32, u32, AchievementTier, &str); 2] = [
+        (
+            "priority_access_earned",
+            "Priority Provider",
+            "Earn priority job access through reliability",
+            95.0,
+            250,
+            AchievementTier::Gold,
+            "star",
+        ),
+        (
+            "sla_grade_a",
+            "Elite Operator",
+            "Achieve Grade A reliability (99%+ uptime)",
+            99.0,
+            400,
+            AchievementTier::Platinum,
+            "shield",
+        ),
+    ];
+
+    for (id, name, desc, req, points, tier, icon) in sla_milestones {
+        let current = stats.uptime_percent;
+        let progress = (current / req * 100.0).min(100.0);
+        let unlocked = current >= req;
+
+        achievements.push(Achievement {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: desc.to_string(),
+            category: AchievementCategory::Uptime,
+            tier,
+            icon: icon.to_string(),
+            progress,
+            unlocked,
+            unlocked_at: if unlocked { Some(stats.member_since + 172800000) } else { None },
+            requirement: req,
+            current_value: current,
+            points,
+            rarity_percent: None,
+            is_rare: false,
+        });
+    }
+
+    // Speed achievements (lower avg completion time = better, so progress is
+    // inverted: req/current with a floor at 0 when no jobs have run yet).
+    let speed_milestones: [(&str, &str, &str, f32, u32, AchievementTier, &str); 3] = [
+        ("speed_fast", "Quick Draw", "Average job time under 30 seconds", 30000.0, 50, AchievementTier::Bronze, "zap"),
+        ("speed_blazing", "Speed Demon", "Average job time under 15 seconds", 15000.0, 100, AchievementTier::Silver, "zap"),
+        ("speed_lightning", "Lightning Fast", "Average job time under 10 seconds", 10000.0, 200, AchievementTier::Gold, "bolt"),
+    ];
+
+    for (id, name, desc, req, points, tier, icon) in speed_milestones {
+        let current = stats.avg_completion_time_ms as f32;
+        let unlocked = current > 0.0 && current <= req;
+        let progress = if current <= 0.0 {
+            0.0
+        } else {
+            (req / current * 100.0).min(100.0)
+        };
+
+        achievements.push(Achievement {
+            id: id.to_string(),
+            name: name.to_string(),
+            description: desc.to_string(),
+            category: AchievementCategory::Speed,
+            tier,
+            icon: icon.to_string(),
+            progress,
+            unlocked,
+            unlocked_at: if unlocked { Some(stats.member_since + 86400000) } else { None },
+            requirement: req,
+            current_value: current,
+            points,
+            rarity_percent: None,
+            is_rare: false,
         });
     }
 
@@ -251,6 +431,8 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
             requirement: req,
             current_value: current,
             points,
+            rarity_percent: None,
+            is_rare: false,
         });
     }
 
@@ -278,6 +460,8 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
             requirement: req,
             current_value: current,
             points,
+            rarity_percent: None,
+            is_rare: false,
         });
     }
 
@@ -286,6 +470,7 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
         ("streak_7", "Week Warrior", "Complete jobs 7 days in a row", 7, 50, AchievementTier::Bronze),
         ("streak_30", "Month Master", "Complete jobs 30 days in a row", 30, 150, AchievementTier::Silver),
         ("streak_100", "Centurion", "Complete jobs 100 days in a row", 100, 500, AchievementTier::Platinum),
+        ("streak_365", "Year-Round Operator", "Stay online 365 days in a row", 365, 1000, AchievementTier::Diamond),
     ];
 
     for (id, name, desc, req, points, tier) in streak_milestones {
@@ -307,6 +492,32 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
             requirement,
             current_value: current,
             points,
+            rarity_percent: None,
+            is_rare: false,
+        });
+    }
+
+    // Early Adopter (special): unlocked iff the worker joined before the beta
+    // cutoff. Treated as a binary 0/1 stat so the frontend's generic progress
+    // bar renders sensibly without needing a special case.
+    {
+        let unlocked = stats.member_since > 0 && stats.member_since < BETA_PERIOD_END_MILLIS;
+        let current_value = if unlocked { 1.0 } else { 0.0 };
+        achievements.push(Achievement {
+            id: "early_adopter".to_string(),
+            name: "Early Adopter".to_string(),
+            description: "Joined during beta period".to_string(),
+            category: AchievementCategory::Special,
+            tier: AchievementTier::Gold,
+            icon: "rocket".to_string(),
+            progress: current_value * 100.0,
+            unlocked,
+            unlocked_at: if unlocked { Some(stats.member_since) } else { None },
+            requirement: 1.0,
+            current_value,
+            points: 200,
+            rarity_percent: None,
+            is_rare: false,
         });
     }
 
@@ -315,10 +526,7 @@ fn generate_achievements(stats: &ReputationStats) -> Vec<Achievement> {
 
 /// Generate mock feedback
 fn generate_mock_feedback() -> Vec<JobFeedback> {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    let now = current_unix_millis();
 
     vec![
         JobFeedback {
@@ -326,7 +534,7 @@ fn generate_mock_feedback() -> Vec<JobFeedback> {
             job_id: "job_abc123".to_string(),
             rating: 5,
             comment: Some("Fast and reliable! Great quality output.".to_string()),
-            timestamp: now - 3600000,
+            timestamp: now.saturating_sub(3600000),
             requester_name: Some("ImageGen Pro".to_string()),
             job_type: "txt2img".to_string(),
         },
@@ -335,7 +543,7 @@ fn generate_mock_feedback() -> Vec<JobFeedback> {
             job_id: "job_def456".to_string(),
             rating: 5,
             comment: Some("Excellent uptime, will use again.".to_string()),
-            timestamp: now - 7200000,
+            timestamp: now.saturating_sub(7200000),
             requester_name: Some("AI Studio".to_string()),
             job_type: "txt2img".to_string(),
         },
@@ -344,7 +552,7 @@ fn generate_mock_feedback() -> Vec<JobFeedback> {
             job_id: "job_ghi789".to_string(),
             rating: 4,
             comment: Some("Good quality, slightly slower than expected.".to_string()),
-            timestamp: now - 14400000,
+            timestamp: now.saturating_sub(14400000),
             requester_name: None,
             job_type: "img2img".to_string(),
         },
@@ -353,7 +561,7 @@ fn generate_mock_feedback() -> Vec<JobFeedback> {
             job_id: "job_jkl012".to_string(),
             rating: 5,
             comment: None,
-            timestamp: now - 28800000,
+            timestamp: now.saturating_sub(28800000),
             requester_name: Some("Creative Labs".to_string()),
             job_type: "txt2img".to_string(),
         },
@@ -362,7 +570,7 @@ fn generate_mock_feedback() -> Vec<JobFeedback> {
             job_id: "job_mno345".to_string(),
             rating: 5,
             comment: Some("Perfect results, very impressed!".to_string()),
-            timestamp: now - 43200000,
+            timestamp: now.saturating_sub(43200000),
             requester_name: Some("DesignFlow".to_string()),
             job_type: "txt2img".to_string(),
         },
@@ -372,10 +580,7 @@ fn generate_mock_feedback() -> Vec<JobFeedback> {
 /// Get reputation summary
 #[tauri::command]
 pub async fn get_reputation_summary(state: State<'_, AppState>) -> Result<ReputationSummary, String> {
-    let now_millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    let now_millis = current_unix_millis();
 
     info!("Fetching reputation summary");
 
@@ -411,8 +616,9 @@ pub async fn get_reputation_summary(state: State<'_, AppState>) -> Result<Reputa
     let tier_progress = calculate_tier_progress(score);
     let next_tier_score = get_next_tier_score(score);
 
-    // Member since (mock: 60 days ago)
-    let member_since = now_millis - (60 * 24 * 60 * 60 * 1000);
+    // Member since (mock: 60 days ago). `saturating_sub` so a clock-skew
+    // fallback or otherwise small `now_millis` cannot underflow.
+    let member_since = now_millis.saturating_sub(60 * 24 * 60 * 60 * 1000);
 
     let stats = ReputationStats {
         score,
@@ -432,8 +638,9 @@ pub async fn get_reputation_summary(state: State<'_, AppState>) -> Result<Reputa
         current_streak: 12,
     };
 
-    // Generate achievements based on stats
-    let achievements = generate_achievements(&stats);
+    // Generate achievements based on stats, then annotate with network rarity
+    let mut achievements = generate_achievements(&stats);
+    annotate_rarity(&mut achievements);
 
     // Calculate total achievement points
     let achievement_points: u32 = achievements
@@ -464,10 +671,7 @@ pub async fn get_reputation_summary(state: State<'_, AppState>) -> Result<Reputa
 /// Get public profile for sharing
 #[tauri::command]
 pub async fn get_public_profile(state: State<'_, AppState>) -> Result<PublicProfileSummary, String> {
-    let now_millis = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as u64;
+    let now_millis = current_unix_millis();
 
     info!("Generating public profile");
 
@@ -495,6 +699,23 @@ pub async fn get_public_profile(state: State<'_, AppState>) -> Result<PublicProf
         .filter(|a| a.unlocked)
         .collect();
 
+    // Resolve featured achievement IDs: prefer the user's pinned selections
+    // (filtered to unlocked badges only), fall back to rarity-based auto-suggest
+    // so newcomers still surface their rarest unlock first.
+    let saved_pins = state.config.read().await.featured_achievement_ids.clone();
+    let unlocked_ids: std::collections::HashSet<&str> =
+        unlocked_achievements.iter().map(|a| a.id.as_str()).collect();
+    let filtered_pins: Vec<String> = saved_pins
+        .into_iter()
+        .filter(|id| unlocked_ids.contains(id.as_str()))
+        .take(MAX_FEATURED_ACHIEVEMENTS)
+        .collect();
+    let featured_achievement_ids = if filtered_pins.is_empty() {
+        suggest_featured(&unlocked_achievements)
+    } else {
+        filtered_pins
+    };
+
     Ok(PublicProfileSummary {
         worker_id,
         display_name,
@@ -506,7 +727,46 @@ pub async fn get_public_profile(state: State<'_, AppState>) -> Result<PublicProf
         specialization_models: vec!["FLUX.1-schnell".to_string(), "Stable Diffusion XL".to_string()],
         is_online: true,
         last_active_at: Some(now_millis),
+        featured_achievement_ids,
     })
+}
+
+/// Persist the worker's pinned achievement IDs. Order is preserved.
+///
+/// Silently truncates to MAX_FEATURED_ACHIEVEMENTS and dedupes; passing an empty
+/// vec clears pins and re-enables rarity-based auto-suggest on the next
+/// `get_public_profile` call.
+#[tauri::command]
+pub async fn set_featured_achievements(
+    state: State<'_, AppState>,
+    ids: Vec<String>,
+) -> Result<Vec<String>, String> {
+    let mut seen = std::collections::HashSet::new();
+    let normalized: Vec<String> = ids
+        .into_iter()
+        .filter(|id| !id.is_empty() && seen.insert(id.clone()))
+        .take(MAX_FEATURED_ACHIEVEMENTS)
+        .collect();
+
+    {
+        let mut config = state.config.write().await;
+        config.featured_achievement_ids = normalized.clone();
+    }
+
+    // Persist to disk so pins survive restarts.
+    let snapshot = state.config.read().await.clone();
+    if let Err(e) = state.config_service.save_config(snapshot) {
+        warn!("Failed to persist featured achievements: {:?}", e);
+    }
+
+    info!("Saved {} featured achievements", normalized.len());
+    Ok(normalized)
+}
+
+/// Get the worker's current pinned achievement IDs (without resolving rarity).
+#[tauri::command]
+pub async fn get_featured_achievements(state: State<'_, AppState>) -> Result<Vec<String>, String> {
+    Ok(state.config.read().await.featured_achievement_ids.clone())
 }
 
 /// Get achievements list

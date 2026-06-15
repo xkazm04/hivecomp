@@ -99,6 +99,7 @@ pub fn run() {
             commands::get_model_download_progress,
             commands::check_model_exists,
             commands::check_models_exist,
+            commands::check_dependency_exists,
             commands::verify_model_checksum,
             commands::get_model_hash,
             commands::get_partial_downloads,
@@ -193,6 +194,8 @@ pub fn run() {
             commands::get_achievements,
             commands::get_recent_feedback,
             commands::get_profile_share_url,
+            commands::set_featured_achievements,
+            commands::get_featured_achievements,
             // Constraint enforcement commands
             commands::get_constraint_violation_status,
             commands::start_constraint_monitoring,

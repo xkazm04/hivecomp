@@ -8,6 +8,7 @@ use tokio::sync::Mutex;
 use tokio::time::timeout;
 use tracing::{error, info, warn};
 
+use super::model_config::get_model_config;
 use super::sandbox::{ProcessSandbox, SandboxConfig, SandboxError};
 use crate::character::{CharacterError, DecodedCharacterDNA, TempEmbeddingFile};
 use crate::network::messages::CharacterDNA;
@@ -1272,9 +1273,20 @@ impl JobExecutor {
         let model_path = self.find_model_path(model)?;
 
         // Build command arguments
-        let mut args = vec![
-            "-m".to_string(),
-            model_path.to_string_lossy().to_string(),
+        let model_cfg = get_model_config(model);
+        let use_diffusion_flag = model_cfg.map_or(false, |c| c.use_diffusion_model_flag);
+
+        let mut args = vec![];
+
+        // Use --diffusion-model for GGUF/split-architecture models, -m for single-file safetensors
+        if use_diffusion_flag {
+            args.push("--diffusion-model".to_string());
+        } else {
+            args.push("-m".to_string());
+        }
+        args.push(model_path.to_string_lossy().to_string());
+
+        args.extend_from_slice(&[
             "-p".to_string(),
             prompt.to_string(),
             "-W".to_string(),
@@ -1292,11 +1304,39 @@ impl JobExecutor {
             "-o".to_string(),
             output_path.to_string_lossy().to_string(),
             "-v".to_string(),
-        ];
+        ]);
 
         if let Some(neg) = negative_prompt {
             args.push("-n".to_string());
             args.push(neg.to_string());
+        }
+
+        // Add shared dependency flags (text encoders, VAE) - only if files exist on disk
+        let shared_dir = self.models_dir.join("shared");
+        if let Some(cfg) = model_cfg {
+            let clip_l_path = shared_dir.join("clip_l.safetensors");
+            if cfg.needs_clip_l && clip_l_path.exists() {
+                args.push("--clip_l".to_string());
+                args.push(clip_l_path.to_string_lossy().to_string());
+            }
+            let clip_g_path = shared_dir.join("clip_g.safetensors");
+            if cfg.needs_clip_g && clip_g_path.exists() {
+                args.push("--clip_g".to_string());
+                args.push(clip_g_path.to_string_lossy().to_string());
+            }
+            let t5xxl_path = shared_dir.join("t5xxl_fp8_e4m3fn.safetensors");
+            if cfg.needs_t5xxl && t5xxl_path.exists() {
+                args.push("--t5xxl".to_string());
+                args.push(t5xxl_path.to_string_lossy().to_string());
+            }
+            let vae_path = shared_dir.join("ae.sft");
+            if cfg.needs_vae && vae_path.exists() {
+                args.push("--vae".to_string());
+                args.push(vae_path.to_string_lossy().to_string());
+            }
+            if cfg.clip_on_cpu && (clip_l_path.exists() || clip_g_path.exists()) {
+                args.push("--clip-on-cpu".to_string());
+            }
         }
 
         // Add IP-Adapter-FaceID arguments for character consistency
@@ -1534,31 +1574,31 @@ impl JobExecutor {
             )));
         }
 
-        // Try direct match first
-        let direct_path = self.models_dir.join(format!("{}.safetensors", model));
-        searched_patterns.push(format!("{}.safetensors", model));
-        if direct_path.exists() {
-            // Verify file is not empty/corrupted
-            if let Ok(metadata) = std::fs::metadata(&direct_path) {
-                if metadata.len() == 0 {
-                    // Log full path internally
-                    error!(
-                        "Model file exists but is empty: {}",
-                        direct_path.display()
-                    );
-                    return Err(JobError::ModelLookupFailed(ModelLookupError::new(
-                        ModelErrorCode::Corrupted,
-                        model.to_string(),
-                        format!(
+        // Try direct match first (safetensors and gguf)
+        for ext in &["safetensors", "gguf"] {
+            let direct_path = self.models_dir.join(format!("{}.{}", model, ext));
+            searched_patterns.push(format!("{}.{}", model, ext));
+            if direct_path.exists() {
+                if let Ok(metadata) = std::fs::metadata(&direct_path) {
+                    if metadata.len() == 0 {
+                        error!(
                             "Model file exists but is empty: {}",
                             direct_path.display()
-                        ),
-                        searched_patterns,
-                    )));
+                        );
+                        return Err(JobError::ModelLookupFailed(ModelLookupError::new(
+                            ModelErrorCode::Corrupted,
+                            model.to_string(),
+                            format!(
+                                "Model file exists but is empty: {}",
+                                direct_path.display()
+                            ),
+                            searched_patterns,
+                        )));
+                    }
                 }
+                info!("Found model at direct path: {:?}", direct_path);
+                return Ok(direct_path);
             }
-            info!("Found model at direct path: {:?}", direct_path);
-            return Ok(direct_path);
         }
 
         // Try common naming patterns
@@ -1568,6 +1608,8 @@ impl JobExecutor {
             format!("sd_xl_{}.safetensors", model),
             format!("{}-fp16.safetensors", model),
             format!("{}__fp16.safetensors", model),
+            format!("{}-Q8_0.gguf", model),
+            format!("{}-Q4_K_S.gguf", model),
         ];
 
         for pattern in &patterns {
@@ -1594,7 +1636,7 @@ impl JobExecutor {
                 for entry in entries.filter_map(|e| e.ok()) {
                     let filename = entry.file_name().to_string_lossy().to_lowercase();
                     if filename.contains(&model.to_lowercase())
-                        && (filename.ends_with(".safetensors") || filename.ends_with(".ckpt"))
+                        && (filename.ends_with(".safetensors") || filename.ends_with(".ckpt") || filename.ends_with(".gguf"))
                     {
                         let path = entry.path();
                         // Verify file is not empty/corrupted
@@ -1671,7 +1713,7 @@ impl JobExecutor {
             for entry in entries.filter_map(|e| e.ok()) {
                 let path = entry.path();
                 if let Some(ext) = path.extension() {
-                    if ext == "safetensors" || ext == "ckpt" {
+                    if ext == "safetensors" || ext == "ckpt" || ext == "gguf" {
                         if let Some(stem) = path.file_stem() {
                             // Skip empty files
                             if let Ok(metadata) = std::fs::metadata(&path) {

@@ -1,9 +1,19 @@
 use serde::Serialize;
+use std::sync::Arc;
 use tauri::{AppHandle, Emitter};
+use tracing::error;
 
 use crate::models::{GpuStats, ModelDownloadProgress, WorkerState};
 
-/// Event names
+// Re-export event types from hive-core so existing code can use them
+pub use hive_core::events::{
+    BufferOverflowEvent, ConnectionQuality, ConnectionQualityChangedEvent,
+    JobDeclinedPoorConnectionEvent, WorkerAvailabilityMismatchPayload, WorkerEventEmitter,
+    BUFFER_OVERFLOW_EVENT, CONNECTION_QUALITY_CHANGED_EVENT,
+    JOB_DECLINED_POOR_CONNECTION_EVENT, WORKER_AVAILABILITY_MISMATCH_EVENT,
+};
+
+/// Event names for Tauri-specific events (GPU, model download, etc.)
 pub mod event_names {
     pub const GPU_STATS: &str = "gpu:stats";
     pub const WORKER_STATE_CHANGED: &str = "worker:state-changed";
@@ -79,28 +89,56 @@ pub fn emit_benchmark_progress(
     app.emit(event_names::BENCHMARK_PROGRESS, progress)
 }
 
-/// Worker availability mismatch payload
-///
-/// Emitted when heartbeat state validation fails and the worker
-/// reports as unavailable to the coordinator silently.
-#[derive(Debug, Clone, Serialize)]
-pub struct WorkerAvailabilityMismatchPayload {
-    /// The validation error that caused the mismatch
-    pub reason: String,
-    /// What the UI currently shows as the worker status
-    pub ui_status: String,
-    /// What was reported to the coordinator
-    pub reported_status: String,
-    /// Timestamp when this occurred
-    pub timestamp: u64,
-    /// Number of times this has occurred in the session
-    pub occurrence_count: u32,
-}
-
-/// Emit worker availability mismatch event
+/// Emit worker availability mismatch event (convenience for code still using AppHandle directly)
 pub fn emit_worker_availability_mismatch(
     app: &AppHandle,
     payload: &WorkerAvailabilityMismatchPayload,
 ) -> Result<(), tauri::Error> {
     app.emit(event_names::WORKER_AVAILABILITY_MISMATCH, payload)
+}
+
+// ── TauriEventEmitter ───────────────────────────────────────────────────────
+
+/// Implementation of `WorkerEventEmitter` that emits events via Tauri's AppHandle.
+///
+/// This bridges hive-core's platform-independent event trait to the Tauri desktop
+/// frontend, delivering events to the React UI via `app.emit()`.
+pub struct TauriEventEmitter {
+    app: AppHandle,
+}
+
+impl TauriEventEmitter {
+    pub fn new(app: AppHandle) -> Self {
+        Self { app }
+    }
+
+    pub fn into_arc(app: AppHandle) -> Arc<dyn WorkerEventEmitter> {
+        Arc::new(Self::new(app))
+    }
+}
+
+impl WorkerEventEmitter for TauriEventEmitter {
+    fn emit_connection_quality_changed(&self, event: &ConnectionQualityChangedEvent) {
+        if let Err(e) = self.app.emit(event_names::CONNECTION_QUALITY_CHANGED, event) {
+            error!("Failed to emit connection quality change event: {}", e);
+        }
+    }
+
+    fn emit_job_declined_poor_connection(&self, event: &JobDeclinedPoorConnectionEvent) {
+        if let Err(e) = self.app.emit("job:declined_poor_connection", event) {
+            error!("Failed to emit job declined event: {}", e);
+        }
+    }
+
+    fn emit_buffer_overflow(&self, event: &BufferOverflowEvent) {
+        if let Err(e) = self.app.emit("buffer:overflow", event) {
+            error!("Failed to emit buffer overflow event: {}", e);
+        }
+    }
+
+    fn emit_worker_availability_mismatch(&self, event: &WorkerAvailabilityMismatchPayload) {
+        if let Err(e) = self.app.emit(event_names::WORKER_AVAILABILITY_MISMATCH, event) {
+            error!("Failed to emit worker availability mismatch event: {}", e);
+        }
+    }
 }

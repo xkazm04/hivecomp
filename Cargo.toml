@@ -1,0 +1,9 @@
+[workspace]
+resolver = "2"
+members = [
+    "hive-core",
+    "hive-serverless-gateway",
+    "hive-headless",
+]
+# hive/src-tauri is NOT a workspace member — it has its own build via Tauri CLI
+exclude = ["hive/src-tauri"]

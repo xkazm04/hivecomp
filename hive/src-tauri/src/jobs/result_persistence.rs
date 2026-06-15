@@ -50,13 +50,37 @@ impl PersistedJobResult {
         }
     }
 
-    /// Check if result is stale (older than 5 minutes)
+    /// Check if result is stale.
+    ///
+    /// Aligned with the coordinator's JOBS NATS stream max_age (24h) — outside
+    /// that window the coordinator will no longer accept the completion, so
+    /// disk-resident results genuinely become unredeemable. The previous 5-minute
+    /// window destroyed completed-but-undelivered results across overnight or
+    /// reboot gaps, silently forfeiting worker payment.
     pub fn is_stale(&self) -> bool {
         let now = chrono::Utc::now().timestamp();
         let age = now - self.created_at;
-        age > 300 // 5 minutes
+        age > STALE_AFTER_SECONDS
+    }
+
+    /// Whether we've exhausted the per-result retry budget. Only stale results
+    /// that have also exhausted retries are eligible for deletion — that way a
+    /// long offline gap (lunch, overnight, reboot) does not destroy a result
+    /// that hasn't actually been tried enough times.
+    pub fn retries_exhausted(&self) -> bool {
+        self.retry_count >= MAX_DELIVERY_ATTEMPTS
     }
 }
+
+/// Stale-after window for persisted job results, in seconds.
+/// Matches the coordinator's JOBS NATS stream `max_age` (24h).
+pub const STALE_AFTER_SECONDS: i64 = 24 * 60 * 60;
+
+/// Maximum number of delivery attempts before a persisted result may be
+/// purged from disk. Combined with `STALE_AFTER_SECONDS`, both conditions
+/// must hold for purge — a stale result with remaining retries is kept so
+/// the next app launch can try again.
+pub const MAX_DELIVERY_ATTEMPTS: u32 = 5;
 
 /// Manager for persisting job results to disk
 pub struct ResultPersistence {
@@ -143,11 +167,25 @@ impl ResultPersistence {
                     Ok(json) => {
                         match serde_json::from_str::<PersistedJobResult>(&json) {
                             Ok(result) => {
-                                if result.is_stale() {
-                                    // Clean up stale results
-                                    warn!("Removing stale persisted result: {}", result.job_id);
+                                if result.is_stale() && result.retries_exhausted() {
+                                    // Only purge results that are *both* outside the
+                                    // coordinator's acceptance window *and* have used up
+                                    // their retry budget. This prevents silent forfeiture
+                                    // of completed jobs across long offline gaps.
+                                    warn!(
+                                        "Removing persisted result {} (stale and retries exhausted: {}/{})",
+                                        result.job_id, result.retry_count, MAX_DELIVERY_ATTEMPTS
+                                    );
                                     let _ = fs::remove_file(&path).await;
                                 } else {
+                                    if result.is_stale() {
+                                        warn!(
+                                            "Persisted result {} is stale ({}s) but retains {} retries — keeping for redelivery",
+                                            result.job_id,
+                                            chrono::Utc::now().timestamp() - result.created_at,
+                                            MAX_DELIVERY_ATTEMPTS - result.retry_count
+                                        );
+                                    }
                                     results.push(result);
                                 }
                             }
@@ -182,7 +220,10 @@ impl ResultPersistence {
             if path.extension().map(|e| e == "json").unwrap_or(false) {
                 if let Ok(json) = fs::read_to_string(&path).await {
                     if let Ok(result) = serde_json::from_str::<PersistedJobResult>(&json) {
-                        if result.is_stale() {
+                        // Only delete results that are both stale and have
+                        // exhausted their retry budget — see `is_stale` /
+                        // `retries_exhausted` docs for rationale.
+                        if result.is_stale() && result.retries_exhausted() {
                             let _ = fs::remove_file(&path).await;
                             cleaned += 1;
                         }
@@ -192,7 +233,7 @@ impl ResultPersistence {
         }
 
         if cleaned > 0 {
-            info!("Cleaned up {} stale persisted results", cleaned);
+            info!("Cleaned up {} stale + retry-exhausted persisted results", cleaned);
         }
 
         Ok(cleaned)
@@ -242,5 +283,45 @@ mod tests {
         assert_eq!(config.delay_for_attempt(1).as_millis(), 2000);
         // Third attempt: 4s
         assert_eq!(config.delay_for_attempt(2).as_millis(), 4000);
+    }
+
+    fn make_result(retry_count: u32, age_seconds: i64) -> PersistedJobResult {
+        PersistedJobResult {
+            job_id: "j1".into(),
+            result_url: "https://example.test/r".into(),
+            encrypted_image: None,
+            nonce: "n".into(),
+            worker_pubkey: "pk".into(),
+            generation_time_ms: 1234,
+            result_hash: "h".into(),
+            retry_count,
+            created_at: chrono::Utc::now().timestamp() - age_seconds,
+        }
+    }
+
+    #[test]
+    fn fresh_result_is_not_stale() {
+        // A 6-minute-old result used to be considered stale (>300s). It must
+        // not be now — workers were silently forfeiting payment on overnight
+        // or reboot gaps.
+        let r = make_result(0, 6 * 60);
+        assert!(!r.is_stale());
+        assert!(!r.retries_exhausted());
+    }
+
+    #[test]
+    fn old_result_with_retries_left_is_not_purged() {
+        // Past the 24h window but retries remain — keep it so the next launch
+        // can attempt delivery.
+        let r = make_result(0, STALE_AFTER_SECONDS + 1);
+        assert!(r.is_stale());
+        assert!(!r.retries_exhausted());
+    }
+
+    #[test]
+    fn purge_only_when_stale_and_exhausted() {
+        let r = make_result(MAX_DELIVERY_ATTEMPTS, STALE_AFTER_SECONDS + 1);
+        assert!(r.is_stale());
+        assert!(r.retries_exhausted());
     }
 }
