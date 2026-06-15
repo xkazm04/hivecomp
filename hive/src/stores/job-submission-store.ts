@@ -315,6 +315,32 @@ export function getSubmittableModels(): ModelInfo[] {
   return MODEL_CATALOG.filter((m) => !m.requiresManualDownload);
 }
 
+/** Look up catalog entry for a given model type (first match wins). */
+export function getModelByType(type: ModelType): ModelInfo | undefined {
+  return MODEL_CATALOG.find((m) => m.type === type);
+}
+
+/**
+ * Best-effort pre-submission cost/time estimate for the selected model.
+ *
+ * The catalog only carries a flat `pricePerImage` (USD) and `avgQueueTime`
+ * (seconds) per model — there is no per-step or per-resolution multiplier and
+ * no developer credit balance is tracked anywhere in the app yet. So this is a
+ * flat per-image estimate, surfaced as an estimate (not a quote). The
+ * authoritative cost still comes back from the coordinator on submit
+ * (`estimated_credits`).
+ */
+export interface CostEstimate {
+  pricePerImage: number; // USD
+  avgQueueTime: number; // seconds
+}
+
+export function getEstimateForModel(type: ModelType): CostEstimate | null {
+  const model = getModelByType(type);
+  if (!model) return null;
+  return { pricePerImage: model.pricePerImage, avgQueueTime: model.avgQueueTime };
+}
+
 /** Check if a model type supports negative prompts (CFG > 1 models). */
 export function supportsNegativePrompt(modelType: ModelType): boolean {
   return NEGATIVE_PROMPT_MODELS.has(modelType);

@@ -8,8 +8,9 @@ import {
   useJobSubmissionStore,
   getSubmittableModels,
   supportsNegativePrompt,
+  getEstimateForModel,
 } from '@/stores/job-submission-store';
-import type { ModelType } from '@/lib/model-catalog';
+import { formatPrice, type ModelType } from '@/lib/model-catalog';
 import type { MarketplaceWorker, SortBy } from '@/types/marketplace';
 
 // ============================================================================
@@ -49,6 +50,7 @@ function GenerateSection() {
   const showNegativePrompt = supportsNegativePrompt(modelType);
   const isSubmitting = status === 'submitting';
   const isRunning = ['pending', 'assigned', 'processing'].includes(status);
+  const estimate = getEstimateForModel(modelType);
 
   return (
     <Card>
@@ -197,6 +199,18 @@ function GenerateSection() {
               />
             </div>
           </div>
+
+          {/* Pre-submission estimate (per-image price + typical queue time) */}
+          {estimate && (
+            <div className="flex items-center justify-between rounded-lg bg-comqute-darker px-3 py-2 text-sm">
+              <span className="text-comqute-muted">Estimated cost</span>
+              <span className="text-white">
+                <span className="font-mono">~{formatPrice(estimate.pricePerImage)}</span>
+                <span className="text-comqute-muted"> / image</span>
+                <span className="text-comqute-muted"> · ~{estimate.avgQueueTime}s queue</span>
+              </span>
+            </div>
+          )}
 
           {/* Submit button */}
           <Button
