@@ -359,32 +359,11 @@ export function getWorkModeDescription(mode: WorkModeType): string {
   }
 }
 
-export function getPriorityColor(priority: string): string {
-  switch (priority) {
-    case 'premium':
-      return 'text-purple-400';
-    case 'high':
-      return 'text-yellow-400';
-    case 'normal':
-      return 'text-gray-300';
-    case 'low':
-      return 'text-gray-500';
-    default:
-      return 'text-gray-400';
-  }
-}
-
-export function getPriorityBadgeStyle(priority: string): string {
-  switch (priority) {
-    case 'premium':
-      return 'bg-purple-900/30 border-purple-500/50 text-purple-300';
-    case 'high':
-      return 'bg-yellow-900/30 border-yellow-500/50 text-yellow-300';
-    case 'normal':
-      return 'bg-gray-900/30 border-gray-500/50 text-gray-300';
-    case 'low':
-      return 'bg-gray-900/30 border-gray-600/50 text-gray-400';
-    default:
-      return 'bg-gray-900/30 border-gray-500/50 text-gray-300';
-  }
-}
+// Priority color helpers now derive from the single canonical PRIORITY_STYLE
+// map in `@/types/job-queue` (was: two hand-maintained switch statements here
+// that disagreed with JobQueuePanel's dot map). Re-exported so existing
+// `@/stores` barrel consumers keep working.
+export {
+  getPriorityTextColor as getPriorityColor,
+  getPriorityBadgeStyle,
+} from '@/types/job-queue';

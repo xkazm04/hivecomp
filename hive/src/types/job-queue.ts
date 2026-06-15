@@ -25,6 +25,84 @@ export type QueuedJobStatus =
 export type JobPriority = 'low' | 'normal' | 'high' | 'premium';
 
 /**
+ * StatusDot variant used to render a priority dot.
+ * Mirrors `StatusDotVariant` in `@/components/ui/StatusDot` (kept as a local
+ * literal union so this types module has no component dependency).
+ */
+export type PriorityDotVariant = 'cyan' | 'amber' | 'green' | 'red' | 'purple' | 'gray';
+
+/**
+ * Canonical visual style for a job priority — the single source of truth used
+ * by every job component (queue panel dot, card header, badges). Previously
+ * three separate maps (`getPriorityDotColor`, `getPriorityColor`,
+ * `getPriorityBadgeStyle`) disagreed (e.g. "high" was a cyan dot but yellow
+ * text). All literal class strings are written in full so Tailwind v4's JIT
+ * picks them up.
+ */
+export interface PriorityStyle {
+  /** StatusDot variant for the priority indicator dot */
+  dot: PriorityDotVariant;
+  /** Text color class for inline priority labels */
+  text: string;
+  /** Combined bg/border/text classes for a pill/badge */
+  badge: string;
+}
+
+/**
+ * One palette per priority. "high" is standardized to the amber/yellow family
+ * across dot + text + badge so a given priority always reads the same.
+ */
+export const PRIORITY_STYLE: Record<JobPriority, PriorityStyle> = {
+  premium: {
+    dot: 'purple',
+    text: 'text-purple-400',
+    badge: 'bg-purple-900/30 border-purple-500/50 text-purple-300',
+  },
+  high: {
+    dot: 'amber',
+    text: 'text-yellow-400',
+    badge: 'bg-yellow-900/30 border-yellow-500/50 text-yellow-300',
+  },
+  normal: {
+    dot: 'gray',
+    text: 'text-gray-300',
+    badge: 'bg-gray-900/30 border-gray-500/50 text-gray-300',
+  },
+  low: {
+    dot: 'gray',
+    text: 'text-gray-500',
+    badge: 'bg-gray-900/30 border-gray-600/50 text-gray-400',
+  },
+};
+
+/** Fallback style for unknown/unrecognized priority strings. */
+const FALLBACK_PRIORITY_STYLE: PriorityStyle = {
+  dot: 'gray',
+  text: 'text-gray-400',
+  badge: 'bg-gray-900/30 border-gray-500/50 text-gray-300',
+};
+
+/** Resolve a (possibly untyped) priority string to its canonical style. */
+export function getPriorityStyle(priority: string): PriorityStyle {
+  return PRIORITY_STYLE[priority as JobPriority] ?? FALLBACK_PRIORITY_STYLE;
+}
+
+/** StatusDot variant for a priority. */
+export function getPriorityDotVariant(priority: string): PriorityDotVariant {
+  return getPriorityStyle(priority).dot;
+}
+
+/** Text color class for a priority. */
+export function getPriorityTextColor(priority: string): string {
+  return getPriorityStyle(priority).text;
+}
+
+/** Combined badge classes for a priority. */
+export function getPriorityBadgeStyle(priority: string): string {
+  return getPriorityStyle(priority).badge;
+}
+
+/**
  * A queued job in the network queue
  */
 export interface QueuedJob {

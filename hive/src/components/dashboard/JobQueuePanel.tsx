@@ -20,6 +20,7 @@ import { useJobDetailsStore, createBaseJobDetails } from '@/stores/job-details-s
 import { useScrollRevealList } from '@/hooks/useScrollReveal';
 import { ExpandableJobCard } from './ExpandableJobCard';
 import type { JobDetails } from '@/types/job-details';
+import { getPriorityDotVariant } from '@/types/job-queue';
 
 function QueueDepthIndicator({ depth }: { depth: number }) {
   const percentage = Math.min((depth / 8) * 100, 100);
@@ -60,20 +61,6 @@ function QueueStatItem({
   );
 }
 
-/** Get priority dot color */
-function getPriorityDotColor(priority: string): 'purple' | 'cyan' | 'amber' | 'gray' {
-  switch (priority.toLowerCase()) {
-    case 'premium':
-      return 'purple';
-    case 'high':
-      return 'cyan';
-    case 'normal':
-      return 'amber';
-    default:
-      return 'gray';
-  }
-}
-
 function JobQueueItem({
   job,
   itemRef,
@@ -102,7 +89,7 @@ function JobQueueItem({
       style={style}
     >
       {/* Priority dot */}
-      <StatusDot variant={getPriorityDotColor(job.priority)} size="sm" className="mt-1.5" />
+      <StatusDot variant={getPriorityDotVariant(job.priority)} size="sm" className="mt-1.5" />
 
       {/* Main content */}
       <div className="flex-1 min-w-0">
