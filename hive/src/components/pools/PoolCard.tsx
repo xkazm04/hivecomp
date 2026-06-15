@@ -13,8 +13,6 @@ export interface PoolCardProps {
  * Pool card for displaying pool listing in browse view
  */
 export function PoolCard({ pool, onClick, isJoined, className }: PoolCardProps) {
-  const successRate = pool.total_jobs > 0 ? 99 : 0; // Mock for now
-
   return (
     <Card
       variant="default"
@@ -83,7 +81,6 @@ export function PoolCard({ pool, onClick, isJoined, className }: PoolCardProps) 
         <StatItem
           label="Jobs"
           value={formatJobCount(pool.total_jobs)}
-          subValue={`${successRate}% success`}
           testId="pool-jobs"
         />
       </div>

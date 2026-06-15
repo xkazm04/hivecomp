@@ -310,6 +310,7 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
         {activeTab === 'members' && (
           <MembersTab
             members={selectedPoolMembers}
+            isLoading={isLoadingPool}
             isAdmin={isAdmin}
             pendingRequests={isAdmin ? pendingJoinRequests : []}
             poolId={poolId}
@@ -436,12 +437,13 @@ function OverviewTab({ stats, period, setPeriod }: OverviewTabProps) {
 
 interface MembersTabProps {
   members: PoolMember[];
+  isLoading: boolean;
   isAdmin: boolean;
   pendingRequests: import('@/types/pool').PoolJoinRequest[];
   poolId: string;
 }
 
-function MembersTab({ members, isAdmin, pendingRequests, poolId }: MembersTabProps) {
+function MembersTab({ members, isLoading, isAdmin, pendingRequests, poolId }: MembersTabProps) {
   const { approveJoinRequest, rejectJoinRequest, removeMember, updateMemberRole } = usePoolStore();
 
   const handleApprove = async (requestId: string) => {
@@ -532,7 +534,25 @@ function MembersTab({ members, isAdmin, pendingRequests, poolId }: MembersTabPro
             </tr>
           </thead>
           <tbody>
-            {members.map((member) => (
+            {isLoading && members.length === 0 ? (
+              <tr data-testid="members-loading">
+                <td colSpan={isAdmin ? 7 : 6} className="p-8">
+                  <div className="flex items-center justify-center">
+                    <Spinner />
+                  </div>
+                </td>
+              </tr>
+            ) : members.length === 0 ? (
+              <tr data-testid="members-empty">
+                <td
+                  colSpan={isAdmin ? 7 : 6}
+                  className="p-8 text-center text-gray-400"
+                >
+                  No members yet
+                </td>
+              </tr>
+            ) : (
+              members.map((member) => (
               <tr
                 key={member.worker_id}
                 className="border-b border-hive-border last:border-0"
@@ -607,7 +627,8 @@ function MembersTab({ members, isAdmin, pendingRequests, poolId }: MembersTabPro
                   </td>
                 )}
               </tr>
-            ))}
+              ))
+            )}
           </tbody>
         </table>
       </Card>
