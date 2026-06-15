@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { Button } from '@/components/ui/Button';
 import type { ModelWithCompatibility } from '@/lib/gpu-compatibility';
 import { cn } from '@/lib/cn';
@@ -24,6 +24,38 @@ export function ManualDownloadModal({
 }: ManualDownloadModalProps) {
   const [currentStep, setCurrentStep] = useState<Step>(1);
   const [hasOpenedHF, setHasOpenedHF] = useState(false);
+  const closeButtonRef = useRef<HTMLButtonElement>(null);
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null);
+
+  // Handle escape key
+  const handleKeyDown = useCallback(
+    (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        onClose();
+      }
+    },
+    [onClose]
+  );
+
+  // Focus management and escape handling
+  useEffect(() => {
+    if (isOpen) {
+      // Remember what was focused so we can restore on close
+      previouslyFocusedRef.current = document.activeElement as HTMLElement | null;
+      document.addEventListener('keydown', handleKeyDown);
+      // Focus the close button when the dialog opens
+      closeButtonRef.current?.focus();
+      // Prevent body scroll
+      document.body.style.overflow = 'hidden';
+    }
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = '';
+      // Restore focus to the element that was focused before opening
+      previouslyFocusedRef.current?.focus();
+    };
+  }, [isOpen, handleKeyDown]);
 
   if (!isOpen) return null;
 
@@ -70,14 +102,18 @@ export function ManualDownloadModal({
       <div
         className="relative w-full max-w-md mx-4 bg-comqute-card border border-comqute-border rounded-xl shadow-2xl"
         onClick={(e) => e.stopPropagation()}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="manual-download-modal-title"
       >
         {/* Header */}
         <div className="flex items-center justify-between px-5 py-4 border-b border-comqute-border">
           <div>
-            <h2 className="text-lg font-semibold text-white">Manual Download Required</h2>
+            <h2 id="manual-download-modal-title" className="text-lg font-semibold text-white">Manual Download Required</h2>
             <p className="text-sm text-comqute-muted mt-0.5">{model.name}</p>
           </div>
           <button
+            ref={closeButtonRef}
             onClick={onClose}
             className="p-2 rounded-lg text-gray-400 hover:text-white hover:bg-comqute-surface transition-colors"
             aria-label="Close"
@@ -254,10 +290,7 @@ export function ManualDownloadModal({
         {/* Footer */}
         <div className="px-5 py-3 border-t border-comqute-border bg-comqute-surface/20 rounded-b-xl">
           <p className="text-xs text-gray-500 text-center">
-            Need help? Check our{' '}
-            <a href="#" className="text-comqute-cyan hover:underline">
-              manual download guide
-            </a>
+            Need help? Follow the steps above to complete the manual download.
           </p>
         </div>
       </div>
