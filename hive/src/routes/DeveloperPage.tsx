@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { useUserStore, useMarketplaceStore } from '@/stores';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
+import { FilterSidebar, FormSelect, FormCheckbox } from '@/components/ui/form';
 import {
   useJobSubmissionStore,
   getSubmittableModels,
@@ -105,7 +106,7 @@ function GenerateSection() {
             />
           </div>
 
-          {/* Negative prompt (only for SD 1.5) */}
+          {/* Negative prompt (only for CFG > 1 models that support it) */}
           {showNegativePrompt && (
             <div>
               <label className="text-comqute-muted text-xs block mb-1">
@@ -323,6 +324,14 @@ function WorkerCard({ worker }: { worker: MarketplaceWorker }) {
   );
 }
 
+const WORKER_SORT_OPTIONS = [
+  { value: 'reputation_desc', label: 'Best Reputation' },
+  { value: 'price_asc', label: 'Lowest Price' },
+  { value: 'price_desc', label: 'Highest Price' },
+  { value: 'latency_asc', label: 'Fastest Response' },
+  { value: 'jobs_completed_desc', label: 'Most Jobs Completed' },
+];
+
 function FilterPanel() {
   const { filters, setFilters, sortBy, setSortBy } = useMarketplaceStore();
   const [localFilters, setLocalFilters] = useState(filters);
@@ -332,38 +341,24 @@ function FilterPanel() {
   };
 
   return (
-    <div className="bg-comqute-dark rounded-xl p-4 space-y-4">
-      <h3 className="text-white font-semibold mb-3">Filters</h3>
+    <FilterSidebar>
+      <FormSelect
+        label="Sort By"
+        value={sortBy}
+        onChange={(e) => setSortBy(e.target.value as SortBy)}
+        options={WORKER_SORT_OPTIONS}
+      />
 
-      <div>
-        <label className="text-comqute-muted text-xs block mb-1">Sort By</label>
-        <select
-          value={sortBy}
-          onChange={(e) => setSortBy(e.target.value as SortBy)}
-          className="w-full bg-comqute-darker border border-comqute-border rounded px-3 py-2 text-sm text-white"
-        >
-          <option value="reputation_desc">Best Reputation</option>
-          <option value="price_asc">Lowest Price</option>
-          <option value="price_desc">Highest Price</option>
-          <option value="latency_asc">Fastest Response</option>
-          <option value="jobs_completed_desc">Most Jobs Completed</option>
-        </select>
-      </div>
-
-      <label className="flex items-center gap-2 text-sm text-comqute-text cursor-pointer">
-        <input
-          type="checkbox"
-          checked={localFilters.onlyOnline ?? true}
-          onChange={(e) => setLocalFilters({ ...localFilters, onlyOnline: e.target.checked })}
-          className="rounded"
-        />
-        Only Online Workers
-      </label>
+      <FormCheckbox
+        label="Only Online Workers"
+        checked={localFilters.onlyOnline ?? true}
+        onChange={(e) => setLocalFilters({ ...localFilters, onlyOnline: e.target.checked })}
+      />
 
       <Button variant="primary" className="w-full" onClick={handleApplyFilters}>
         Apply Filters
       </Button>
-    </div>
+    </FilterSidebar>
   );
 }
 
@@ -516,7 +511,7 @@ export function DeveloperPage() {
                 <div className="text-comqute-text pl-4">-H "X-API-Key: YOUR_API_KEY" \</div>
                 <div className="text-comqute-text pl-4">-H "Content-Type: application/json" \</div>
                 <div className="text-comqute-text pl-4">-d '{'{'}</div>
-                <div className="text-comqute-text pl-8">"model": "sdxl-turbo",</div>
+                <div className="text-comqute-text pl-8">"model": "flux-schnell",</div>
                 <div className="text-comqute-text pl-8">
                   "prompt": "a beautiful sunset over mountains",
                 </div>

@@ -11,17 +11,77 @@ import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import { MODEL_CATALOG, type ModelInfo, type ModelType } from '@/lib/model-catalog';
 
-// Model-specific default parameters
-const MODEL_DEFAULTS: Record<
-  string,
-  { width: number; height: number; steps: number; cfgScale: number; sampler: string }
-> = {
-  'sd-1.5': { width: 512, height: 512, steps: 25, cfgScale: 7.5, sampler: 'euler_a' },
-  'sdxl-turbo': { width: 512, height: 512, steps: 4, cfgScale: 1.0, sampler: 'euler' },
-  'sdxl-base': { width: 1024, height: 1024, steps: 20, cfgScale: 7.0, sampler: 'euler' },
+// Default timeout for coordinator HTTP requests. Without this, a stalled or
+// mistyped coordinator URL leaves the UI hanging in 'Submitting...' forever.
+const REQUEST_TIMEOUT_MS = 15000;
+
+function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
+/**
+ * Normalize a FastAPI `detail` payload into a human-readable string.
+ * 422 responses return an array of {loc, msg, type}; HTTPException returns a string;
+ * custom handlers may return an arbitrary object.
+ */
+function formatApiErrorDetail(detail: unknown, fallback: string): string {
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const messages = detail
+      .map((item) => {
+        if (!item || typeof item !== 'object') return String(item);
+        const obj = item as { loc?: unknown; msg?: unknown };
+        const msg = typeof obj.msg === 'string' ? obj.msg : '';
+        const loc = Array.isArray(obj.loc)
+          ? obj.loc.filter((p) => p !== 'body').join('.')
+          : '';
+        if (msg && loc) return `${loc}: ${msg}`;
+        return msg || JSON.stringify(item);
+      })
+      .filter(Boolean);
+    if (messages.length) return messages.join('; ');
+  }
+  if (detail && typeof detail === 'object') {
+    try {
+      return JSON.stringify(detail);
+    } catch {
+      // fall through
+    }
+  }
+  return fallback;
+}
+
+interface ModelDefaults {
+  width: number;
+  height: number;
+  steps: number;
+  cfgScale: number;
+  sampler: string;
+}
+
+// Model-specific default parameters, keyed on the live `ModelType` union from
+// model-catalog.ts. Distilled/turbo/schnell variants run at CFG ~1 with few
+// steps; full models use higher CFG + step counts. Typed as
+// `Record<ModelType, ...>` so a future catalog change fails compilation rather
+// than silently falling through to a default.
+const MODEL_DEFAULTS: Record<ModelType, ModelDefaults> = {
+  'sd35-medium': { width: 1024, height: 1024, steps: 28, cfgScale: 4.5, sampler: 'euler' },
+  'sd35-large': { width: 1024, height: 1024, steps: 28, cfgScale: 4.5, sampler: 'euler' },
+  'sd35-large-turbo': { width: 1024, height: 1024, steps: 4, cfgScale: 1.0, sampler: 'euler' },
   'flux-schnell': { width: 1024, height: 1024, steps: 4, cfgScale: 1.0, sampler: 'euler' },
   'flux-dev': { width: 1024, height: 1024, steps: 28, cfgScale: 3.5, sampler: 'euler' },
+  'flux-2-dev': { width: 1024, height: 1024, steps: 28, cfgScale: 3.5, sampler: 'euler' },
 };
+
+// Models supporting negative prompts: those running at CFG > 1 (classifier-free
+// guidance). Distilled turbo/schnell variants run at CFG ~1 where a negative
+// prompt has no effect.
+const NEGATIVE_PROMPT_MODELS: ReadonlySet<ModelType> = new Set<ModelType>([
+  'sd35-medium',
+  'sd35-large',
+  'flux-dev',
+  'flux-2-dev',
+]);
 
 type JobStatus =
   | 'idle'
@@ -78,12 +138,12 @@ export const useJobSubmissionStore = create<JobSubmissionState>()(
       apiKey: '',
       prompt: '',
       negativePrompt: '',
-      modelType: 'sdxl-turbo',
-      width: 512,
-      height: 512,
-      steps: 4,
-      cfgScale: 1.0,
-      sampler: 'euler',
+      modelType: 'flux-schnell',
+      width: MODEL_DEFAULTS['flux-schnell'].width,
+      height: MODEL_DEFAULTS['flux-schnell'].height,
+      steps: MODEL_DEFAULTS['flux-schnell'].steps,
+      cfgScale: MODEL_DEFAULTS['flux-schnell'].cfgScale,
+      sampler: MODEL_DEFAULTS['flux-schnell'].sampler,
       status: 'idle',
       jobId: null,
       error: null,
@@ -96,7 +156,7 @@ export const useJobSubmissionStore = create<JobSubmissionState>()(
       setNegativePrompt: (prompt) => set({ negativePrompt: prompt }),
 
       setModelType: (type) => {
-        const defaults = MODEL_DEFAULTS[type] || MODEL_DEFAULTS['sdxl-turbo'];
+        const defaults = MODEL_DEFAULTS[type] ?? MODEL_DEFAULTS['flux-schnell'];
         set({
           modelType: type,
           width: defaults.width,
@@ -144,11 +204,14 @@ export const useJobSubmissionStore = create<JobSubmissionState>()(
               developer_pubkey: 'placeholder', // E2E encryption setup needed for production
               prompt_hash: null,
             }),
+            signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
           });
 
           if (!response.ok) {
             const errorData = await response.json().catch(() => ({ detail: response.statusText }));
-            throw new Error(errorData.detail || `HTTP ${response.status}`);
+            throw new Error(
+              formatApiErrorDetail(errorData?.detail, `HTTP ${response.status}`)
+            );
           }
 
           const data = await response.json();
@@ -161,10 +224,12 @@ export const useJobSubmissionStore = create<JobSubmissionState>()(
           // Start polling
           get().pollJobStatus();
         } catch (err) {
-          set({
-            status: 'failed',
-            error: err instanceof Error ? err.message : 'Failed to submit job',
-          });
+          const message = isAbortError(err)
+            ? `Request timed out after ${REQUEST_TIMEOUT_MS / 1000}s. Check the coordinator URL and try again.`
+            : err instanceof Error
+              ? err.message
+              : 'Failed to submit job';
+          set({ status: 'failed', error: message });
         }
       },
 
@@ -184,6 +249,7 @@ export const useJobSubmissionStore = create<JobSubmissionState>()(
               `${currentState.coordinatorUrl}/v1/jobs/${currentState.jobId}`,
               {
                 headers: { 'X-API-Key': currentState.apiKey },
+                signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
               }
             );
 
@@ -249,7 +315,7 @@ export function getSubmittableModels(): ModelInfo[] {
   return MODEL_CATALOG.filter((m) => !m.requiresManualDownload);
 }
 
-/** Check if a model type supports negative prompts */
+/** Check if a model type supports negative prompts (CFG > 1 models). */
 export function supportsNegativePrompt(modelType: ModelType): boolean {
-  return modelType === 'sd-1.5';
+  return NEGATIVE_PROMPT_MODELS.has(modelType);
 }
