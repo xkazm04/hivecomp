@@ -1,8 +1,12 @@
-import { useState, useRef } from 'react';
+import { useState, useRef, useEffect, useCallback } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
+
+// Mirrors backend constraints (MIN/MAX_REFERENCE_IMAGES in characters.py)
+const MIN_REFERENCE_IMAGES = 3;
+const MAX_REFERENCE_IMAGES = 12;
 
 interface CharacterDetails {
   id: string;
@@ -34,6 +38,8 @@ export function CreateCharacterModal({ isOpen, onClose, onCreated }: CreateChara
   const [selectedFiles, setSelectedFiles] = useState<string[]>([]);
   const [isCreating, setIsCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const handleSelectFiles = async () => {
     try {
@@ -50,9 +56,11 @@ export function CreateCharacterModal({ isOpen, onClose, onCreated }: CreateChara
       if (selected) {
         const paths = Array.isArray(selected) ? selected : [selected];
         setSelectedFiles(paths.map((p) => (typeof p === 'string' ? p : p.path)));
+        setError(null);
       }
     } catch (err) {
       console.error('Failed to select files:', err);
+      setError(err instanceof Error ? err.message : 'Failed to select images. Please try again.');
     }
   };
 
@@ -62,8 +70,17 @@ export function CreateCharacterModal({ isOpen, onClose, onCreated }: CreateChara
       return;
     }
 
-    if (selectedFiles.length === 0) {
-      setError('At least one reference image is required');
+    if (selectedFiles.length < MIN_REFERENCE_IMAGES) {
+      setError(
+        `At least ${MIN_REFERENCE_IMAGES} reference images are required (${selectedFiles.length} selected)`
+      );
+      return;
+    }
+
+    if (selectedFiles.length > MAX_REFERENCE_IMAGES) {
+      setError(
+        `No more than ${MAX_REFERENCE_IMAGES} reference images are allowed (${selectedFiles.length} selected)`
+      );
       return;
     }
 
@@ -87,30 +104,62 @@ export function CreateCharacterModal({ isOpen, onClose, onCreated }: CreateChara
     }
   };
 
-  const handleClose = () => {
+  const handleClose = useCallback(() => {
     setName('');
     setDescription('');
     setSelectedFiles([]);
     setError(null);
     onClose();
-  };
+  }, [onClose]);
 
   const removeFile = (index: number) => {
     setSelectedFiles((prev) => prev.filter((_, i) => i !== index));
   };
+
+  // Escape-to-close, body scroll lock, and initial focus while open.
+  useEffect(() => {
+    if (!isOpen) return;
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !isCreating) {
+        handleClose();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown);
+    document.body.style.overflow = 'hidden';
+    nameInputRef.current?.focus();
+
+    return () => {
+      document.removeEventListener('keydown', handleKeyDown);
+      document.body.style.overflow = '';
+    };
+  }, [isOpen, isCreating, handleClose]);
 
   if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center">
       <div className="absolute inset-0 bg-black/60" onClick={handleClose} />
-      <div className="relative bg-gray-900 rounded-lg shadow-xl w-full max-w-md p-6">
-        <h2 className="text-xl font-semibold text-white mb-4">Create Character</h2>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="create-character-title"
+        className="relative bg-gray-900 rounded-lg shadow-xl w-full max-w-md p-6"
+      >
+        <h2 id="create-character-title" className="text-xl font-semibold text-white mb-4">
+          Create Character
+        </h2>
 
         <div className="space-y-4">
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Name *</label>
+            <label htmlFor="character-name" className="block text-sm font-medium text-gray-300 mb-1">
+              Name *
+            </label>
             <input
+              id="character-name"
+              ref={nameInputRef}
               type="text"
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -120,8 +169,14 @@ export function CreateCharacterModal({ isOpen, onClose, onCreated }: CreateChara
           </div>
 
           <div>
-            <label className="block text-sm font-medium text-gray-300 mb-1">Description</label>
+            <label
+              htmlFor="character-description"
+              className="block text-sm font-medium text-gray-300 mb-1"
+            >
+              Description
+            </label>
             <textarea
+              id="character-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               className="w-full px-3 py-2 bg-gray-800 border border-gray-700 rounded-lg text-white focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none"
@@ -158,11 +213,17 @@ export function CreateCharacterModal({ isOpen, onClose, onCreated }: CreateChara
               </div>
             )}
             <p className="mt-1 text-xs text-gray-500">
-              Select 1-5 images showing the character's face from different angles
+              Select {MIN_REFERENCE_IMAGES}-{MAX_REFERENCE_IMAGES} images showing the character's
+              face from different angles
+              {selectedFiles.length > 0 && ` (${selectedFiles.length} selected)`}
             </p>
           </div>
 
-          {error && <p className="text-red-400 text-sm">{error}</p>}
+          {error && (
+            <p className="text-red-400 text-sm" role="alert">
+              {error}
+            </p>
+          )}
         </div>
 
         <div className="flex justify-end gap-3 mt-6">
