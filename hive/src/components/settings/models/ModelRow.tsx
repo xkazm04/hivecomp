@@ -15,6 +15,7 @@ export function ModelRow({
   isTesting,
   isPendingDeletion,
   isCheckingManualInstall,
+  isRecommended,
   generationState,
   expandedBenchmarkDetails,
   sdBinaryInstalled,
@@ -27,7 +28,7 @@ export function ModelRow({
   onToggleExpand,
   onToggleBenchmarkDetails,
   onCheckManualInstall,
-}: ModelRowProps) {
+}: ModelRowProps & { isRecommended?: boolean }) {
   return (
     <div className="border-b border-comqute-border/50 last:border-b-0">
       {/* Main Row */}
@@ -49,6 +50,14 @@ export function ModelRow({
         <div className="flex flex-col justify-center">
           <div className="flex items-center gap-2">
             <span className="text-white font-medium">{model.name}</span>
+            {isRecommended && (
+              <span
+                className="text-xs px-1.5 py-0.5 rounded bg-status-earning/20 text-status-earning whitespace-nowrap"
+                title="Best price/demand match for your detected GPU"
+              >
+                ★ Recommended
+              </span>
+            )}
             {state.downloadState === 'installed' && benchmark && (
               <span
                 className={`text-xs px-1.5 py-0.5 rounded ${
