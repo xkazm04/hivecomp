@@ -14,6 +14,10 @@ class ScalingConfig:
     # Coordinator API (internal, no auth needed for /stats and /health)
     coordinator_url: str = "http://localhost:8000"
 
+    # API key protecting state-mutating endpoints (/scale/up, /scale/down).
+    # If unset, those endpoints fail closed (503) and reject all requests.
+    api_key: str = ""
+
     # DigitalOcean API
     do_api_token: str = ""
     do_region: str = "nyc1"
@@ -58,6 +62,7 @@ class ScalingConfig:
             coordinator_url=os.getenv(
                 "AUTOSCALER_COORDINATOR_URL", "http://localhost:8000"
             ),
+            api_key=os.getenv("AUTOSCALER_API_KEY", ""),
             do_api_token=os.getenv("AUTOSCALER_DO_API_TOKEN", ""),
             do_region=os.getenv("AUTOSCALER_DO_REGION", "nyc1"),
             do_gpu_droplet_size=os.getenv(

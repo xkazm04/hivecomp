@@ -5,11 +5,13 @@ Polls coordinator queue stats and automatically provisions/destroys
 DigitalOcean GPU Droplets based on demand, budget, and cooldown rules.
 """
 
+import hmac
 import logging
 from contextlib import asynccontextmanager
+from typing import Optional
 
 import uvicorn
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Header, HTTPException, status
 
 from services.autoscaler.config import ScalingConfig
 from services.autoscaler.scaler import AutoScaler
@@ -23,6 +25,53 @@ logger = logging.getLogger(__name__)
 
 # Global scaler instance
 scaler: AutoScaler = None
+
+
+def _extract_key(
+    x_api_key: Optional[str], authorization: Optional[str]
+) -> Optional[str]:
+    """Pull the presented key from X-API-Key or Authorization: Bearer."""
+    if x_api_key:
+        return x_api_key
+    if authorization and authorization.startswith("Bearer "):
+        return authorization[len("Bearer "):].strip()
+    return None
+
+
+async def require_api_key(
+    x_api_key: Optional[str] = Header(default=None, alias="X-API-Key"),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
+    """
+    Protect state-mutating endpoints with a static API key.
+
+    The expected key is loaded from AUTOSCALER_API_KEY (via ScalingConfig).
+    Accepts either an `X-API-Key: <key>` or `Authorization: Bearer <key>`
+    header. Comparison is constant-time via hmac.compare_digest.
+
+    Fails CLOSED: if no key is configured, every request is rejected with
+    503 rather than leaving these money-spending routes open.
+    """
+    expected = ScalingConfig.from_env().api_key
+
+    if not expected:
+        logger.error(
+            "AUTOSCALER_API_KEY is not set — rejecting request to a "
+            "state-mutating endpoint (fail-closed)."
+        )
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Auto-scaler API key not configured; endpoint disabled.",
+        )
+
+    presented = _extract_key(x_api_key, authorization)
+
+    if not presented or not hmac.compare_digest(presented, expected):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Missing or invalid API key.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 @asynccontextmanager
@@ -118,7 +167,7 @@ async def get_stats():
     }
 
 
-@app.post("/scale/up")
+@app.post("/scale/up", dependencies=[Depends(require_api_key)])
 async def manual_scale_up():
     """Manually trigger a scale-up (provision one GPU Droplet)."""
     if not scaler:
@@ -140,7 +189,7 @@ async def manual_scale_up():
     return {"error": "Failed to create Droplet"}
 
 
-@app.post("/scale/down")
+@app.post("/scale/down", dependencies=[Depends(require_api_key)])
 async def manual_scale_down():
     """Manually trigger a scale-down (destroy oldest idle Droplet)."""
     if not scaler:
