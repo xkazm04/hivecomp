@@ -5,12 +5,17 @@
  */
 import { cn } from '@/lib/cn';
 import { Tooltip } from '@/components/ui/Tooltip';
-import type { LeaderboardEntry as LeaderboardEntryType } from '@/types/leaderboard';
-import { getRankChange, MILESTONE_TIER_COLORS } from '@/types/leaderboard';
+import type {
+  LeaderboardEntry as LeaderboardEntryType,
+  LeaderboardCategory,
+} from '@/types/leaderboard';
+import { getRankChange, formatContributionValue, MILESTONE_TIER_COLORS } from '@/types/leaderboard';
 import { MilestoneBadgeIcon } from './MilestoneBadgeIcon';
 
 export interface LeaderboardEntryProps {
   entry: LeaderboardEntryType;
+  /** Active leaderboard category, used to pick which metric the primary value shows. */
+  category?: LeaderboardCategory;
   showTeam?: boolean;
   showGpu?: boolean;
   showRating?: boolean;
@@ -19,12 +24,25 @@ export interface LeaderboardEntryProps {
 
 export function LeaderboardEntry({
   entry,
+  category = 'contributions',
   showTeam = true,
   showGpu = false,
   showRating = false,
   compact = false,
 }: LeaderboardEntryProps) {
   const rankChange = getRankChange(entry.rank, entry.previousRank);
+
+  // Show the metric that matches the active category. For "contributions" we keep
+  // the backend-formatted display string (e.g. "12,345 images"); other categories
+  // derive from the corresponding entry field via the shared formatter.
+  const primaryValue =
+    category === 'earnings'
+      ? formatContributionValue(entry.totalEarnings, 'earnings')
+      : category === 'jobs'
+        ? formatContributionValue(entry.jobsCompleted, 'jobs')
+        : category === 'uptime'
+          ? formatContributionValue(entry.uptimePercent, 'uptime')
+          : entry.contributionDisplay;
 
   // Rank styling based on position
   const getRankStyles = () => {
@@ -142,10 +160,10 @@ export function LeaderboardEntry({
         </div>
       )}
 
-      {/* Contribution Value */}
+      {/* Primary Value (reflects active category) */}
       <div className="text-right min-w-[100px]">
-        <div className="font-mono font-semibold text-white">{entry.contributionDisplay}</div>
-        {!compact && (
+        <div className="font-mono font-semibold text-white">{primaryValue}</div>
+        {!compact && category !== 'uptime' && (
           <div className="text-xs text-gray-500">{entry.uptimePercent.toFixed(1)}% uptime</div>
         )}
       </div>
@@ -197,8 +215,14 @@ function RankChangeIndicator({
   return <span className="text-gray-600">-</span>;
 }
 
+// Neutral globe used when a row has a non-conforming country code. A corrupted
+// or malicious value (length != 2, non-letters, surrogate pair) pushes
+// codepoints outside the regional-indicator range and makes String.fromCodePoint
+// throw RangeError, which would crash the entire leaderboard render.
+const NEUTRAL_COUNTRY_GLYPH = '\u{1F310}'; // 🌐
+
 function getCountryFlag(countryCode: string): string {
-  // Convert country code to flag emoji
+  if (!/^[A-Za-z]{2}$/.test(countryCode)) return NEUTRAL_COUNTRY_GLYPH;
   const codePoints = countryCode
     .toUpperCase()
     .split('')

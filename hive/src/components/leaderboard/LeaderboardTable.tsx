@@ -36,6 +36,7 @@ export function LeaderboardTable({
     currentPeriod,
     currentCategory,
     currentPage,
+    pageSize,
     leaderboardData,
     fetchStatus,
     errorMessage,
@@ -64,7 +65,8 @@ export function LeaderboardTable({
   }, [currentUserRank, entries]);
 
   const displayEntries = maxItems ? entries.slice(0, maxItems) : entries;
-  const totalPages = leaderboardData ? Math.ceil(leaderboardData.totalEntries / 50) : 1;
+  const totalPages =
+    leaderboardData && pageSize > 0 ? Math.max(1, Math.ceil(leaderboardData.totalEntries / pageSize)) : 1;
 
   const periods: LeaderboardPeriod[] = ['week', 'month', 'all-time'];
   const categories: LeaderboardCategory[] = ['contributions', 'earnings', 'jobs', 'uptime'];
@@ -151,10 +153,17 @@ export function LeaderboardTable({
             data-testid="leaderboard-user-highlight"
           >
             <div className="text-xs text-gray-400 mb-2">Your Ranking</div>
-            <LeaderboardEntry entry={leaderboardData.currentUserEntry} compact />
+            <LeaderboardEntry
+              entry={leaderboardData.currentUserEntry}
+              category={currentCategory}
+              compact
+            />
             <button
               onClick={() => {
-                const page = Math.ceil(leaderboardData.currentUserEntry!.rank / 50);
+                const page = Math.max(
+                  1,
+                  Math.ceil(leaderboardData.currentUserEntry!.rank / (pageSize || 1))
+                );
                 setPage(page);
               }}
               className="mt-2 text-xs text-comqute-cyan hover:underline"
@@ -185,7 +194,13 @@ export function LeaderboardTable({
         {entries.length > 0 && (
           <div className="flex-1 overflow-auto min-h-0 space-y-2">
             {displayEntries.map((entry) => (
-              <LeaderboardEntry key={entry.workerId} entry={entry} showTeam showRating />
+              <LeaderboardEntry
+                key={entry.workerId}
+                entry={entry}
+                category={currentCategory}
+                showTeam
+                showRating
+              />
             ))}
           </div>
         )}
