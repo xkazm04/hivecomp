@@ -5,13 +5,57 @@ import type {
   OptimizationTip,
   NetworkBenchmarkComparison,
   BenchmarkProgress,
+  ResolutionBenchmark,
 } from '@/types/benchmark';
 import { createLogger } from '@/lib/logger';
+import { safeWriteJsonArray } from '@/lib/safe-storage';
 
 const logger = createLogger('BenchmarkStore');
 
 // Local storage key for benchmark history
 const BENCHMARK_HISTORY_KEY = 'hive_benchmark_history';
+const MAX_HISTORY_ENTRIES = 10;
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isResolutionBenchmark(value: unknown): value is ResolutionBenchmark {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  return (
+    typeof r.resolution === 'string' &&
+    isFiniteNumber(r.width) &&
+    isFiniteNumber(r.height) &&
+    isFiniteNumber(r.avg_time_ms) &&
+    isFiniteNumber(r.best_time_ms) &&
+    isFiniteNumber(r.images_per_hour) &&
+    isFiniteNumber(r.test_runs)
+  );
+}
+
+function isDetailedBenchmarkResult(value: unknown): value is DetailedBenchmarkResult {
+  if (!value || typeof value !== 'object') return false;
+  const r = value as Record<string, unknown>;
+  return (
+    typeof r.gpu_id === 'string' &&
+    typeof r.gpu_name === 'string' &&
+    isFiniteNumber(r.score) &&
+    isFiniteNumber(r.percentile) &&
+    isFiniteNumber(r.percentile_by_model) &&
+    Array.isArray(r.resolution_results) &&
+    r.resolution_results.every(isResolutionBenchmark) &&
+    typeof r.thermal_throttling_detected === 'boolean' &&
+    isFiniteNumber(r.avg_temperature_celsius) &&
+    isFiniteNumber(r.max_temperature_celsius) &&
+    isFiniteNumber(r.power_efficiency_score) &&
+    isFiniteNumber(r.estimated_images_per_hour) &&
+    isFiniteNumber(r.estimated_monthly_earnings_cents) &&
+    isFiniteNumber(r.timestamp)
+  );
+}
+
+let invalidHistoryWarned = false;
 
 interface BenchmarkState {
   // Benchmark execution state
@@ -67,58 +111,33 @@ export const useBenchmarkStore = create<BenchmarkState>((set, get) => ({
       isRunning: true,
       error: null,
       currentResult: null,
-      progress: { phase: 'preparing', progress: 5, message: 'Preparing benchmark...' },
+      // progress < 0 signals an indeterminate state: the backend
+      // `run_performance_benchmark` invoke is a single awaited call that emits no
+      // per-phase events, so we cannot honestly report a real percentage. The UI
+      // renders an indeterminate "Benchmarking…" indicator + elapsed timer instead.
+      progress: { phase: 'preparing', progress: -1, message: 'Preparing benchmark…' },
     });
 
     try {
-      // Simulate progress updates during benchmark
-      const progressSteps: BenchmarkProgress[] = [
-        { phase: 'preparing', progress: 10, message: 'Initializing GPU...' },
-        {
-          phase: 'testing_512',
-          progress: 25,
-          message: 'Testing 512x512 resolution...',
-          currentResolution: '512x512',
-        },
-        {
-          phase: 'testing_768',
-          progress: 50,
-          message: 'Testing 768x768 resolution...',
-          currentResolution: '768x768',
-        },
-        {
-          phase: 'testing_1024',
-          progress: 75,
-          message: 'Testing 1024x1024 resolution...',
-          currentResolution: '1024x1024',
-        },
-        { phase: 'analyzing', progress: 90, message: 'Analyzing results...' },
-      ];
-
-      // Start progress updates
-      let stepIndex = 0;
-      const progressInterval = setInterval(() => {
-        if (stepIndex < progressSteps.length) {
-          set({ progress: progressSteps[stepIndex] });
-          stepIndex++;
-        }
-      }, 800);
-
-      // Run the actual benchmark
+      // Run the actual benchmark. There is no real progress channel from the
+      // backend, so we no longer fabricate a determinate progress bar on a fixed
+      // timer (which misrepresented state — parking at 90% on slow GPUs and
+      // lagging on fast ones). The phase stays a single honest indeterminate
+      // "running" state until the real result returns.
       const result = await invoke<DetailedBenchmarkResult>('run_performance_benchmark', {
         gpuId,
       });
 
-      clearInterval(progressInterval);
-
       // Save to history
       const history = get().history;
-      const newHistory = [result, ...history].slice(0, 10); // Keep last 10 results
-      localStorage.setItem(BENCHMARK_HISTORY_KEY, JSON.stringify(newHistory));
+      const newHistory = [result, ...history].slice(0, MAX_HISTORY_ENTRIES);
+      // Use whatever actually persisted so state never drifts past disk after
+      // a quota-driven trim.
+      const persisted = safeWriteJsonArray(BENCHMARK_HISTORY_KEY, newHistory) ?? newHistory;
 
       set({
         currentResult: result,
-        history: newHistory,
+        history: persisted,
         progress: { phase: 'complete', progress: 100, message: 'Benchmark complete!' },
         isRunning: false,
       });
@@ -169,13 +188,49 @@ export const useBenchmarkStore = create<BenchmarkState>((set, get) => ({
   loadHistory: () => {
     try {
       const stored = localStorage.getItem(BENCHMARK_HISTORY_KEY);
-      if (stored) {
-        const history = JSON.parse(stored) as DetailedBenchmarkResult[];
-        set({ history });
-        logger.info('Loaded benchmark history:', history.length);
+      if (!stored) return;
+
+      const parsed: unknown = JSON.parse(stored);
+      if (!Array.isArray(parsed)) {
+        if (!invalidHistoryWarned) {
+          logger.warn('Discarding benchmark history: stored value is not an array');
+          invalidHistoryWarned = true;
+        }
+        localStorage.removeItem(BENCHMARK_HISTORY_KEY);
+        return;
       }
+
+      // Cap before per-item validation to bound work on a tampered/huge payload.
+      const capped = parsed.slice(0, MAX_HISTORY_ENTRIES);
+      const valid = capped.filter(isDetailedBenchmarkResult);
+
+      if (valid.length !== capped.length || parsed.length > MAX_HISTORY_ENTRIES) {
+        if (!invalidHistoryWarned) {
+          logger.warn(
+            `Benchmark history schema mismatch: discarding ${
+              parsed.length - valid.length
+            } of ${parsed.length} entries`
+          );
+          invalidHistoryWarned = true;
+        }
+        // Persist the cleaned-up list so subsequent loads are fast and clean.
+        if (valid.length === 0) {
+          localStorage.removeItem(BENCHMARK_HISTORY_KEY);
+        } else {
+          safeWriteJsonArray(BENCHMARK_HISTORY_KEY, valid);
+        }
+      }
+
+      set({ history: valid });
+      logger.info('Loaded benchmark history:', valid.length);
     } catch (err) {
       logger.error('Failed to load benchmark history:', err);
+      // Corrupt JSON — clear it so we don't fail every load.
+      try {
+        localStorage.removeItem(BENCHMARK_HISTORY_KEY);
+      } catch {
+        // ignore
+      }
     }
   },
 

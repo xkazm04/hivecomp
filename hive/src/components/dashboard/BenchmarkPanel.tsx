@@ -1,4 +1,4 @@
-import { useEffect, useCallback } from 'react';
+import { useEffect, useCallback, useState, useRef } from 'react';
 import {
   Card,
   CardHeader,
@@ -7,25 +7,48 @@ import {
   type CardProminence,
 } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
-import { ProgressBar } from '@/components/ui/ProgressBar';
 import { Sparkline } from '@/components/ui/Sparkline';
 import { useBenchmarkStore, useGpuStore } from '@/stores';
 import { cn } from '@/lib/cn';
-import type { BenchmarkPhase, DetailedBenchmarkResult } from '@/types/benchmark';
-
-const phaseLabels: Record<BenchmarkPhase, string> = {
-  idle: 'Ready',
-  preparing: 'Preparing',
-  testing_512: 'Testing 512x512',
-  testing_768: 'Testing 768x768',
-  testing_1024: 'Testing 1024x1024',
-  analyzing: 'Analyzing',
-  complete: 'Complete',
-  error: 'Error',
-};
+import type { DetailedBenchmarkResult } from '@/types/benchmark';
 
 interface BenchmarkPanelProps {
   prominence?: CardProminence;
+}
+
+/**
+ * Tracks wall-clock seconds elapsed while `active` is true, resetting to 0 on
+ * each new active window. Used to give honest "how long has this been running"
+ * feedback during a benchmark that exposes no real progress percentage.
+ */
+function useElapsedSeconds(active: boolean): number {
+  const [elapsed, setElapsed] = useState(0);
+  const startedAtRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!active) {
+      startedAtRef.current = null;
+      setElapsed(0);
+      return;
+    }
+    startedAtRef.current = Date.now();
+    setElapsed(0);
+    const id = setInterval(() => {
+      if (startedAtRef.current !== null) {
+        setElapsed(Math.floor((Date.now() - startedAtRef.current) / 1000));
+      }
+    }, 1000);
+    return () => clearInterval(id);
+  }, [active]);
+
+  return elapsed;
+}
+
+/** Formats a second count as m:ss (e.g. 0:42, 2:07). */
+function formatElapsed(totalSeconds: number): string {
+  const minutes = Math.floor(totalSeconds / 60);
+  const seconds = totalSeconds % 60;
+  return `${minutes}:${seconds.toString().padStart(2, '0')}`;
 }
 
 export function BenchmarkPanel({ prominence }: BenchmarkPanelProps) {
@@ -60,6 +83,11 @@ export function BenchmarkPanel({ prominence }: BenchmarkPanelProps) {
 
   const canRunBenchmark = selectedDevice && !isRunning;
   const showResults = progress.phase === 'complete' && currentResult;
+
+  // Honest elapsed-time readout for the running state. The backend benchmark
+  // emits no per-phase progress, so instead of a fabricated percentage we show a
+  // live elapsed timer alongside an indeterminate indicator.
+  const elapsedSeconds = useElapsedSeconds(isRunning);
 
   return (
     <Card
@@ -131,60 +159,50 @@ export function BenchmarkPanel({ prominence }: BenchmarkPanelProps) {
           </div>
         )}
 
-        {/* Running State - Show progress */}
+        {/* Running State - honest indeterminate indicator.
+            The backend benchmark exposes no real per-phase progress, so we show a
+            spinner + indeterminate bar + elapsed timer rather than a fabricated
+            percentage that would misrepresent state on slow/fast GPUs. */}
         {isRunning && (
-          <div className="flex-1 flex flex-col gap-4">
+          <div className="flex-1 flex flex-col items-center justify-center gap-4">
+            <svg
+              className="w-10 h-10 text-hive-yellow animate-spin"
+              viewBox="0 0 24 24"
+              fill="none"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.2" />
+              <path
+                d="M21 12a9 9 0 0 0-9-9"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+              />
+            </svg>
+
             <div className="text-center">
-              <p className="text-white font-medium">{phaseLabels[progress.phase]}</p>
-              <p className="text-comqute-muted text-sm mt-1">{progress.message}</p>
-              {progress.currentResolution && (
-                <p className="text-cyan-400 text-xs font-mono mt-1">
-                  Resolution: {progress.currentResolution}
-                </p>
-              )}
+              <p className="text-white font-medium">Benchmarking…</p>
+              <p className="text-comqute-muted text-sm mt-1">
+                Running on your GPU — this can take a few minutes.
+              </p>
+              <p
+                className="text-cyan-400 text-xs font-mono mt-1 tabular-nums"
+                data-testid="benchmark-elapsed"
+              >
+                Elapsed {formatElapsed(elapsedSeconds)}
+              </p>
             </div>
 
-            <ProgressBar
-              value={progress.progress}
-              max={100}
-              variant="default"
-              size="lg"
-              animated={true}
-              showLabel={true}
-              data-testid="benchmark-progress-bar"
-            />
-
-            {/* Phase indicators */}
-            <div className="flex justify-between text-xs text-comqute-muted">
-              {['512x512', '768x768', '1024x1024'].map((res, idx) => {
-                const phases: BenchmarkPhase[] = ['testing_512', 'testing_768', 'testing_1024'];
-                const phaseIndex = phases.indexOf(progress.phase as BenchmarkPhase);
-                const isActive = progress.phase === phases[idx];
-                const isComplete =
-                  phaseIndex > idx ||
-                  progress.phase === 'analyzing' ||
-                  progress.phase === 'complete';
-                return (
-                  <div
-                    key={res}
-                    className={cn(
-                      'flex flex-col items-center gap-1 transition-colors',
-                      isActive && 'text-hive-yellow',
-                      isComplete && 'text-status-earning'
-                    )}
-                  >
-                    <div
-                      className={cn(
-                        'w-3 h-3 rounded-full border-2 transition-colors',
-                        isActive && 'border-hive-yellow bg-hive-yellow/30 animate-pulse',
-                        isComplete && 'border-status-earning bg-status-earning',
-                        !isActive && !isComplete && 'border-comqute-border'
-                      )}
-                    />
-                    <span>{res}</span>
-                  </div>
-                );
-              })}
+            {/* Indeterminate progress track — pulsing full-width fill makes no
+                percentage claim (the backend reports no real progress). */}
+            <div
+              className="w-full max-w-[260px] h-2 bg-hive-dark rounded-full overflow-hidden relative"
+              role="progressbar"
+              aria-label="Benchmarking in progress"
+              aria-busy="true"
+              data-testid="benchmark-progress-indeterminate"
+            >
+              <div className="absolute inset-0 bg-hive-yellow/70 rounded-full animate-pulse" />
             </div>
           </div>
         )}
