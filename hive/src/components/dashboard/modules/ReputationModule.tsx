@@ -53,7 +53,8 @@ export function ReputationModule() {
                 <span>Public Profile</span>
                 <button
                   onClick={() => setShowProfilePreview(true)}
-                  className="text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors"
+                  disabled={isLoading || !stats}
+                  className="text-[10px] text-cyan-400 hover:text-cyan-300 transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                   data-testid="preview-profile-btn"
                 >
                   Preview
@@ -61,9 +62,18 @@ export function ReputationModule() {
               </CardTitle>
             </CardHeader>
             <CardContent>
-              <p className="text-[11px] text-gray-500">
-                Your public profile is visible to clients and pool members.
-              </p>
+              {isLoading && !stats ? (
+                <div
+                  className="flex items-center justify-center py-2"
+                  data-testid="profile-loading"
+                >
+                  <Spinner size="sm" />
+                </div>
+              ) : (
+                <p className="text-[11px] text-gray-500">
+                  Your public profile is visible to clients and pool members.
+                </p>
+              )}
             </CardContent>
           </Card>
         </PanelErrorBoundary>

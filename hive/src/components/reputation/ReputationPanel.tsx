@@ -244,22 +244,42 @@ export function ReputationPanel({ prominence }: ReputationPanelProps) {
               </div>
 
               {/* Achievement grid */}
-              <div className="grid grid-cols-4 gap-3">
-                {filteredAchievements.map((achievement) => (
-                  <AchievementBadge
-                    key={achievement.id}
-                    achievement={achievement}
-                    size="lg"
-                    showProgress
-                  />
-                ))}
-              </div>
+              {isLoading && achievements.length === 0 ? (
+                <div
+                  className="flex items-center justify-center py-8"
+                  data-testid="achievements-loading"
+                >
+                  <Spinner size="lg" />
+                </div>
+              ) : filteredAchievements.length === 0 ? (
+                <div
+                  className="text-center py-8 text-gray-500 text-sm"
+                  data-testid="achievements-empty"
+                >
+                  {achievements.length === 0
+                    ? 'Earn your first badge by completing jobs.'
+                    : 'No achievements in this category yet.'}
+                </div>
+              ) : (
+                <div className="grid grid-cols-4 gap-3">
+                  {filteredAchievements.map((achievement) => (
+                    <AchievementBadge
+                      key={achievement.id}
+                      achievement={achievement}
+                      size="lg"
+                      showProgress
+                    />
+                  ))}
+                </div>
+              )}
 
               {/* Stats summary */}
-              <div className="text-center text-xs text-gray-500 pt-2 border-t border-comqute-border mt-3">
-                {unlockedCount} of {achievements.length} achievements unlocked • {totalPoints}{' '}
-                points
-              </div>
+              {achievements.length > 0 && (
+                <div className="text-center text-xs text-gray-500 pt-2 border-t border-comqute-border mt-3">
+                  {unlockedCount} of {achievements.length} achievements unlocked • {totalPoints}{' '}
+                  points
+                </div>
+              )}
             </div>
           )}
 
