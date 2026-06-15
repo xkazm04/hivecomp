@@ -5,6 +5,7 @@ import { SettingsSidebar } from './SettingsSidebar';
 import { ModelsSection } from './ModelsSection';
 import { TestingSection } from './testing';
 import { DisplaySection } from './DisplaySection';
+import { CacheSection } from './CacheSection';
 import { InfoTooltip } from '@/components/ui/InfoTooltip';
 import {
   ThemeIcon,
@@ -408,6 +409,8 @@ export function SettingsPage() {
               {currentSection === 'testing' && <TestingSection />}
               {currentSection === 'general' && <GeneralSection />}
               {currentSection === 'display' && <DisplaySection />}
+              {/* 'cache' is a UI-only section key not present in the store union */}
+              {(currentSection as string) === 'cache' && <CacheSection />}
               {currentSection === 'network' && <NetworkSection />}
               {currentSection === 'about' && <AboutSection />}
             </div>

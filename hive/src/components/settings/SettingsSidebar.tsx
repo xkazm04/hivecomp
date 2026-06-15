@@ -10,8 +10,35 @@ import {
   InfoIcon,
 } from '@/components/ui/icons';
 
+/**
+ * Section keys rendered in the settings panel. Extends the store's
+ * {@link SettingsSection} with the UI-only `cache` section so the navigation
+ * can surface the cache & storage panel without widening the persisted store
+ * type. The value is cast back to `SettingsSection` at the `setSection`
+ * boundary.
+ */
+type SidebarSection = SettingsSection | 'cache';
+
+/** Database/storage icon for the Cache section. */
+function CacheNavIcon() {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      className="w-5 h-5"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={2}
+      data-testid="icon-cache"
+    >
+      <ellipse cx="12" cy="5" rx="8" ry="3" />
+      <path d="M4 5v6c0 1.66 3.58 3 8 3s8-1.34 8-3V5" />
+      <path d="M4 11v6c0 1.66 3.58 3 8 3s8-1.34 8-3v-6" />
+    </svg>
+  );
+}
+
 interface NavItem {
-  key: SettingsSection;
+  key: SidebarSection;
   label: string;
   icon: React.ReactNode;
 }
@@ -36,6 +63,11 @@ const NAV_ITEMS: NavItem[] = [
     key: 'display',
     label: 'Display',
     icon: <DisplayIcon />,
+  },
+  {
+    key: 'cache',
+    label: 'Cache',
+    icon: <CacheNavIcon />,
   },
   {
     key: 'network',
@@ -78,8 +110,8 @@ export function SettingsSidebar() {
         // Focus the new button
         const buttons = navRef.current?.querySelectorAll<HTMLButtonElement>('button');
         buttons?.[newIndex]?.focus();
-        // Also update the section
-        setSection(items[newIndex].key);
+        // Also update the section (cast: 'cache' is a UI-only section key)
+        setSection(items[newIndex].key as SettingsSection);
       }
     },
     [setSection]
@@ -96,7 +128,7 @@ export function SettingsSidebar() {
         {NAV_ITEMS.map((item, index) => (
           <button
             key={item.key}
-            onClick={() => setSection(item.key)}
+            onClick={() => setSection(item.key as SettingsSection)}
             onKeyDown={(e) => handleKeyDown(e, index)}
             data-testid={`settings-nav-${item.key}-btn`}
             aria-current={currentSection === item.key ? 'page' : undefined}
