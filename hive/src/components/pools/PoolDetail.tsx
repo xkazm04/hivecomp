@@ -3,6 +3,8 @@ import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/Button';
 import { Card } from '@/components/ui/Card';
 import { Spinner } from '@/components/ui/Spinner';
+import { ToastContainer } from '@/components/ui/Toast';
+import { useToast } from '@/hooks/useToast';
 import {
   usePoolStore,
   isSelectedPoolAdmin,
@@ -18,6 +20,7 @@ import {
   calculatePoolSuccessRate,
 } from '@/types/pool';
 import type { PoolMember, PoolActivity, PoolRole, StatsPeriod } from '@/types/pool';
+import type { ToastItem } from '@/components/ui/Toast';
 
 export interface PoolDetailProps {
   poolId: string;
@@ -26,6 +29,16 @@ export interface PoolDetailProps {
 }
 
 type DetailTab = 'overview' | 'members' | 'activity' | 'earnings' | 'settings';
+
+/** Signature of the `addToast` callback returned by `useToast`. */
+type AddToast = (toast: Omit<ToastItem, 'id'>) => string;
+
+/** Extract a human-readable message from a thrown error, with a fallback. */
+function getErrorMessage(err: unknown, fallback: string): string {
+  if (err instanceof Error && err.message) return err.message;
+  if (typeof err === 'string' && err) return err;
+  return fallback;
+}
 
 /**
  * Pool detail view with management dashboard
@@ -53,6 +66,11 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
   const [statsPeriod, setStatsPeriod] = useState<StatsPeriod>('week');
   const [isJoining, setIsJoining] = useState(false);
   const [isLeaving, setIsLeaving] = useState(false);
+  // Set once a join request has been submitted but is awaiting admin approval,
+  // so the button reflects the pending state instead of silently reverting.
+  const [joinPending, setJoinPending] = useState(false);
+
+  const { toasts, addToast, removeToast } = useToast();
 
   const isAdmin = usePoolStore(isSelectedPoolAdmin);
   const isOwner = usePoolStore(isSelectedPoolOwner);
@@ -89,11 +107,22 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
   const handleJoin = async () => {
     setIsJoining(true);
     try {
-      await joinPool(poolId);
-      // Refresh pool data
-      selectPool(poolId);
+      const request = await joinPool(poolId);
+      if (request.status === 'pending') {
+        // Approval-gated pool: no membership was created. Surface the pending
+        // state so the user knows their request is awaiting admin review.
+        setJoinPending(true);
+        addToast({
+          variant: 'info',
+          message: 'Request submitted — pending approval.',
+        });
+      } else {
+        // Auto-accepted: membership exists, refresh pool data to reflect it.
+        addToast({ variant: 'success', message: 'Joined pool.' });
+        selectPool(poolId);
+      }
     } catch (err) {
-      console.error('Failed to join pool:', err);
+      addToast({ variant: 'error', message: getErrorMessage(err, 'Failed to join pool') });
     } finally {
       setIsJoining(false);
     }
@@ -104,9 +133,10 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
     setIsLeaving(true);
     try {
       await leavePool(poolId);
+      addToast({ variant: 'success', message: 'Left pool.' });
       onBack();
     } catch (err) {
-      console.error('Failed to leave pool:', err);
+      addToast({ variant: 'error', message: getErrorMessage(err, 'Failed to leave pool') });
     } finally {
       setIsLeaving(false);
     }
@@ -198,9 +228,18 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
         {/* Action Buttons */}
         <div className="flex items-center gap-2">
           {!isMember ? (
-            <Button onClick={handleJoin} isLoading={isJoining} data-testid="join-pool-btn">
-              {selectedPool.config.require_approval ? 'Request to Join' : 'Join Pool'}
-            </Button>
+            joinPending ? (
+              <span
+                className="px-3 py-2 text-sm font-medium rounded-lg bg-amber-500/20 text-amber-400"
+                data-testid="join-pending-badge"
+              >
+                Request pending approval
+              </span>
+            ) : (
+              <Button onClick={handleJoin} isLoading={isJoining} data-testid="join-pool-btn">
+                {selectedPool.config.require_approval ? 'Request to Join' : 'Join Pool'}
+              </Button>
+            )
           ) : (
             <>
               {!isOwner && (
@@ -314,6 +353,7 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
             isAdmin={isAdmin}
             pendingRequests={isAdmin ? pendingJoinRequests : []}
             poolId={poolId}
+            onToast={addToast}
           />
         )}
         {activeTab === 'activity' && <ActivityTab activity={selectedPoolActivity} />}
@@ -321,9 +361,11 @@ export function PoolDetail({ poolId, onBack, className }: PoolDetailProps) {
           <EarningsTab earnings={selectedPoolEarnings} isMember={isMember} />
         )}
         {activeTab === 'settings' && isAdmin && (
-          <SettingsTab pool={selectedPool} isOwner={isOwner} />
+          <SettingsTab pool={selectedPool} isOwner={isOwner} onToast={addToast} />
         )}
       </div>
+
+      <ToastContainer toasts={toasts} onDismiss={removeToast} position="bottom-right" />
     </div>
   );
 }
@@ -441,26 +483,69 @@ interface MembersTabProps {
   isAdmin: boolean;
   pendingRequests: import('@/types/pool').PoolJoinRequest[];
   poolId: string;
+  onToast: AddToast;
 }
 
-function MembersTab({ members, isLoading, isAdmin, pendingRequests, poolId }: MembersTabProps) {
+function MembersTab({
+  members,
+  isLoading,
+  isAdmin,
+  pendingRequests,
+  poolId,
+  onToast,
+}: MembersTabProps) {
   const { approveJoinRequest, rejectJoinRequest, removeMember, updateMemberRole } = usePoolStore();
+  // Tracks the request/worker id whose mutation is in flight, so we can disable
+  // that row's controls and prevent double-firing.
+  const [busyId, setBusyId] = useState<string | null>(null);
 
   const handleApprove = async (requestId: string) => {
-    await approveJoinRequest(requestId);
+    setBusyId(requestId);
+    try {
+      await approveJoinRequest(requestId);
+      onToast({ variant: 'success', message: 'Request approved.' });
+    } catch (err) {
+      onToast({ variant: 'error', message: getErrorMessage(err, 'Failed to approve request') });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleReject = async (requestId: string) => {
-    await rejectJoinRequest(requestId);
+    setBusyId(requestId);
+    try {
+      await rejectJoinRequest(requestId);
+      onToast({ variant: 'success', message: 'Request rejected.' });
+    } catch (err) {
+      onToast({ variant: 'error', message: getErrorMessage(err, 'Failed to reject request') });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleRemoveMember = async (workerId: string) => {
     if (!window.confirm('Are you sure you want to remove this member?')) return;
-    await removeMember(poolId, workerId);
+    setBusyId(workerId);
+    try {
+      await removeMember(poolId, workerId);
+      onToast({ variant: 'success', message: 'Member removed.' });
+    } catch (err) {
+      onToast({ variant: 'error', message: getErrorMessage(err, 'Failed to remove member') });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   const handleChangeRole = async (workerId: string, newRole: PoolRole) => {
-    await updateMemberRole(poolId, workerId, newRole);
+    setBusyId(workerId);
+    try {
+      await updateMemberRole(poolId, workerId, newRole);
+      onToast({ variant: 'success', message: 'Role updated.' });
+    } catch (err) {
+      onToast({ variant: 'error', message: getErrorMessage(err, 'Failed to update role') });
+    } finally {
+      setBusyId(null);
+    }
   };
 
   return (
@@ -499,6 +584,8 @@ function MembersTab({ members, isLoading, isAdmin, pendingRequests, poolId }: Me
                     variant="secondary"
                     size="sm"
                     onClick={() => handleReject(request.id)}
+                    isLoading={busyId === request.id}
+                    disabled={busyId !== null && busyId !== request.id}
                     data-testid={`reject-${request.id}-btn`}
                   >
                     Reject
@@ -506,6 +593,8 @@ function MembersTab({ members, isLoading, isAdmin, pendingRequests, poolId }: Me
                   <Button
                     size="sm"
                     onClick={() => handleApprove(request.id)}
+                    isLoading={busyId === request.id}
+                    disabled={busyId !== null && busyId !== request.id}
                     data-testid={`approve-${request.id}-btn`}
                   >
                     Approve
@@ -609,7 +698,8 @@ function MembersTab({ members, isLoading, isAdmin, pendingRequests, poolId }: Me
                           onChange={(e) =>
                             handleChangeRole(member.worker_id, e.target.value as PoolRole)
                           }
-                          className="px-2 py-1 text-xs bg-hive-darker border border-hive-border rounded text-white"
+                          disabled={busyId !== null}
+                          className="px-2 py-1 text-xs bg-hive-darker border border-hive-border rounded text-white disabled:opacity-50"
                           data-testid={`role-select-${member.worker_id}`}
                         >
                           <option value="member">Member</option>
@@ -617,7 +707,8 @@ function MembersTab({ members, isLoading, isAdmin, pendingRequests, poolId }: Me
                         </select>
                         <button
                           onClick={() => handleRemoveMember(member.worker_id)}
-                          className="p-1 text-red-400 hover:text-red-300"
+                          disabled={busyId !== null}
+                          className="p-1 text-red-400 hover:text-red-300 disabled:opacity-50 disabled:cursor-not-allowed"
                           data-testid={`remove-${member.worker_id}-btn`}
                         >
                           <RemoveIcon className="w-4 h-4" />
@@ -731,9 +822,10 @@ function EarningsTab({ earnings, isMember }: EarningsTabProps) {
 interface SettingsTabProps {
   pool: import('@/types/pool').Pool;
   isOwner: boolean;
+  onToast: AddToast;
 }
 
-function SettingsTab({ pool, isOwner }: SettingsTabProps) {
+function SettingsTab({ pool, isOwner, onToast }: SettingsTabProps) {
   const { deletePool } = usePoolStore();
   const [isDeleting, setIsDeleting] = useState(false);
 
@@ -746,6 +838,9 @@ function SettingsTab({ pool, isOwner }: SettingsTabProps) {
     setIsDeleting(true);
     try {
       await deletePool(pool.id);
+      onToast({ variant: 'success', message: 'Pool deleted.' });
+    } catch (err) {
+      onToast({ variant: 'error', message: getErrorMessage(err, 'Failed to delete pool') });
     } finally {
       setIsDeleting(false);
     }
