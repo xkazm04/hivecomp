@@ -3,7 +3,7 @@
  *
  * Displays paginated contributor rankings with time period and category filters.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/cn';
 import { Button } from '@/components/ui/Button';
 import { Spinner } from '@/components/ui/Spinner';
@@ -49,10 +49,22 @@ export function LeaderboardTable({
 
   const [showUserCard, setShowUserCard] = useState(false);
 
+  // Search filter (debounced). Lives as local view state — it's page-scoped and
+  // never alters the underlying ranking, so it doesn't belong in the store.
+  const [searchInput, setSearchInput] = useState('');
+  const [searchQuery, setSearchQuery] = useState('');
+
   // Fetch on mount
   useEffect(() => {
     fetchLeaderboard();
   }, [fetchLeaderboard]);
+
+  // Debounce the raw input into the applied query so typing doesn't re-filter
+  // (and re-render every row) on every keystroke.
+  useEffect(() => {
+    const handle = setTimeout(() => setSearchQuery(searchInput.trim()), 200);
+    return () => clearTimeout(handle);
+  }, [searchInput]);
 
   // Check if current user is visible
   useEffect(() => {
@@ -64,7 +76,23 @@ export function LeaderboardTable({
     }
   }, [currentUserRank, entries]);
 
-  const displayEntries = maxItems ? entries.slice(0, maxItems) : entries;
+  const baseEntries = maxItems ? entries.slice(0, maxItems) : entries;
+
+  // Filter by contributor name/handle (and team) while preserving each row's
+  // true rank — the rank lives on the entry and is never reindexed.
+  const displayEntries = useMemo(() => {
+    if (!searchQuery) return baseEntries;
+    const q = searchQuery.toLowerCase();
+    return baseEntries.filter((entry) => {
+      const name = entry.isAnonymous ? 'anonymous' : entry.displayName.toLowerCase();
+      const team = entry.teamName?.toLowerCase() ?? '';
+      return name.includes(q) || team.includes(q);
+    });
+  }, [baseEntries, searchQuery]);
+
+  const hasSearch = searchQuery.length > 0;
+  const noSearchMatches = hasSearch && displayEntries.length === 0 && entries.length > 0;
+
   const totalPages =
     leaderboardData && pageSize > 0 ? Math.max(1, Math.ceil(leaderboardData.totalEntries / pageSize)) : 1;
 
@@ -106,22 +134,54 @@ export function LeaderboardTable({
         </div>
 
         {showFilters && (
-          <div className="flex gap-1 mt-2">
-            {categories.map((category) => (
-              <button
-                key={category}
-                onClick={() => setCategory(category)}
+          <div className="flex items-center justify-between flex-wrap gap-2 mt-2">
+            <div className="flex gap-1">
+              {categories.map((category) => (
+                <button
+                  key={category}
+                  onClick={() => setCategory(category)}
+                  className={cn(
+                    'px-2.5 py-1 text-xs font-medium rounded-md transition-colors',
+                    currentCategory === category
+                      ? 'bg-comqute-fuchsia/20 text-comqute-fuchsia'
+                      : 'text-gray-400 hover:text-gray-300 hover:bg-comqute-surface'
+                  )}
+                  data-testid={`leaderboard-category-${category}`}
+                >
+                  {LEADERBOARD_CATEGORY_LABELS[category]}
+                </button>
+              ))}
+            </div>
+
+            {/* Contributor Search (filters the current page) */}
+            <div className="relative">
+              <SearchIcon className="absolute left-2.5 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-500 pointer-events-none" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search contributors..."
                 className={cn(
-                  'px-2.5 py-1 text-xs font-medium rounded-md transition-colors',
-                  currentCategory === category
-                    ? 'bg-comqute-fuchsia/20 text-comqute-fuchsia'
-                    : 'text-gray-400 hover:text-gray-300 hover:bg-comqute-surface'
+                  'w-48 pl-8 pr-7 py-1 rounded-md text-xs',
+                  'bg-comqute-surface border border-comqute-border',
+                  'text-white placeholder-gray-500',
+                  'focus:outline-none focus:ring-2 focus:ring-comqute-cyan/50'
                 )}
-                data-testid={`leaderboard-category-${category}`}
-              >
-                {LEADERBOARD_CATEGORY_LABELS[category]}
-              </button>
-            ))}
+                aria-label="Search contributors by name"
+                data-testid="leaderboard-search-input"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-gray-500 hover:text-gray-300"
+                  aria-label="Clear search"
+                  data-testid="leaderboard-search-clear"
+                >
+                  <ClearIcon className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
           </div>
         )}
       </CardHeader>
@@ -190,8 +250,29 @@ export function LeaderboardTable({
           </div>
         )}
 
+        {/* No Search Matches State */}
+        {noSearchMatches && (
+          <div
+            className="flex flex-col items-center justify-center py-12 text-gray-400"
+            data-testid="leaderboard-search-empty"
+          >
+            <SearchIcon className="w-10 h-10 mb-3 text-gray-600" />
+            <span className="text-sm">No contributors match “{searchQuery}”</span>
+            <span className="text-xs mt-1">Search applies to this page — try clearing it or another page.</span>
+            <Button
+              variant="secondary"
+              size="sm"
+              className="mt-3"
+              onClick={() => setSearchInput('')}
+              data-testid="leaderboard-search-empty-clear"
+            >
+              Clear search
+            </Button>
+          </div>
+        )}
+
         {/* Leaderboard Entries */}
-        {entries.length > 0 && (
+        {entries.length > 0 && !noSearchMatches && (
           <div className="flex-1 overflow-auto min-h-0 space-y-2">
             {displayEntries.map((entry) => (
               <LeaderboardEntry
@@ -318,6 +399,36 @@ function ChevronRightIcon({ className }: { className?: string }) {
       strokeWidth="2"
     >
       <polyline points="9 18 15 12 9 6" />
+    </svg>
+  );
+}
+
+function SearchIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <circle cx="11" cy="11" r="8" />
+      <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </svg>
+  );
+}
+
+function ClearIcon({ className }: { className?: string }) {
+  return (
+    <svg
+      className={className}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+    >
+      <line x1="18" y1="6" x2="6" y2="18" />
+      <line x1="6" y1="6" x2="18" y2="18" />
     </svg>
   );
 }
