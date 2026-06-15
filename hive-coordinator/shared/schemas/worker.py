@@ -20,6 +20,8 @@ class WorkerRegister(BaseModel):
     max_resolution: int = 1024
     region: Optional[str] = None
     accepts_nsfw: bool = False
+    worker_type: str = "gpu"
+    supports_encryption: bool = True
 
 
 class WorkerResponse(BaseModel):
@@ -34,6 +36,7 @@ class WorkerResponse(BaseModel):
     max_resolution: int
     is_online: bool
     is_available: bool
+    is_draining: bool = False
     reputation_score: int
     total_jobs_completed: int
     total_jobs_failed: int
@@ -41,6 +44,8 @@ class WorkerResponse(BaseModel):
     is_active: bool
     marketplace_enabled: bool
     price_per_image: int
+    worker_type: str
+    supports_encryption: bool
     created_at: datetime
 
     class Config:

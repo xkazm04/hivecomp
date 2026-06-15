@@ -22,6 +22,43 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# Cap how much of a malformed value we log to avoid huge payloads in logs.
+_MAX_LOGGED_ID_LEN = 64
+
+
+def _parse_uuid(
+    value: Any,
+    field: str,
+    worker_id: Optional[UUID] = None,
+) -> Optional[UUID]:
+    """
+    Parse a worker-supplied UUID string defensively.
+
+    Returns the parsed UUID, or None if the value is missing/malformed.
+    Logs a warning on failure so a single bad message does not raise out
+    of the handler and tear down the WebSocket session.
+    """
+    if not isinstance(value, str) or not value:
+        logger.warning(
+            "Worker %s sent missing/non-string %s",
+            worker_id,
+            field,
+        )
+        return None
+    try:
+        return UUID(value)
+    except (ValueError, AttributeError, TypeError):
+        safe = value[:_MAX_LOGGED_ID_LEN]
+        truncated = "..." if len(value) > _MAX_LOGGED_ID_LEN else ""
+        logger.warning(
+            "Worker %s sent malformed %s: %r%s",
+            worker_id,
+            field,
+            safe,
+            truncated,
+        )
+        return None
+
 
 class MessageHandler:
     """Handles incoming WebSocket messages from workers."""
@@ -154,11 +191,15 @@ class MessageHandler:
         if not job_id:
             return {"type": "error", "message": "job_id required"}
 
+        job_uuid = _parse_uuid(job_id, "job_id", session.worker_id)
+        if job_uuid is None:
+            return {"type": "error", "message": "Invalid job_id"}
+
         nats = get_nats()
 
         if accepted:
             # Worker accepted - mark as busy
-            await session.set_busy(UUID(job_id))
+            await session.set_busy(job_uuid)
             logger.info(f"Worker {session.worker_id} accepted job {job_id}")
 
             # Notify matcher that job was accepted
@@ -216,22 +257,38 @@ class MessageHandler:
         if not job_id:
             return {"type": "error", "message": "job_id required"}
 
-        # Mark worker as available again
-        await session.set_available()
+        job_uuid = _parse_uuid(job_id, "job_id", session.worker_id)
+        if job_uuid is None:
+            return {"type": "error", "message": "Invalid job_id"}
 
-        # Update job status in database directly
+        # Load job and verify ownership BEFORE mutating any state. Without
+        # this check a malicious or buggy worker could complete a job owned
+        # by someone else, redirecting payment to themselves.
         from shared.database import get_session as get_db_session
         from shared.models import Job, JobStatus
-        from uuid import UUID as PyUUID
 
+        developer_id: Optional[str] = None
+        ownership_ok = False
         try:
             async with get_db_session() as db:
                 from sqlalchemy import select
                 result = await db.execute(
-                    select(Job).where(Job.id == PyUUID(job_id))
+                    select(Job).where(Job.id == job_uuid)
                 )
                 job = result.scalar_one_or_none()
-                if job:
+                if job is None:
+                    logger.error(
+                        f"Job {job_id} not found when worker {session.worker_id} "
+                        f"reported completion; skipping completion publish"
+                    )
+                elif job.worker_id != session.worker_id:
+                    logger.warning(
+                        f"Worker {session.worker_id} attempted to complete job "
+                        f"{job_id} owned by worker {job.worker_id}; rejecting"
+                    )
+                else:
+                    ownership_ok = True
+                    developer_id = str(job.developer_id)
                     job.status = JobStatus.COMPLETED
                     job.result_hash = result_hash
                     job.generation_time_ms = generation_time_ms
@@ -241,12 +298,18 @@ class MessageHandler:
         except Exception as e:
             logger.error(f'Error updating job status: {e}')
 
+        if not ownership_ok or not developer_id:
+            return {"type": "error", "message": "Job not owned by worker"}
+
+        # Mark worker as available again now that ownership is confirmed.
+        await session.set_available()
+
         # Publish completion to NATS for payment processor
         nats = get_nats()
         completion_msg = JobCompletionMessage(
             job_id=job_id,
             worker_id=str(session.worker_id),
-            developer_id="",  # Will be filled by payment processor
+            developer_id=developer_id,
             success=True,
             result_hash=result_hash,
             generation_time_ms=generation_time_ms,
@@ -275,7 +338,46 @@ class MessageHandler:
         if not job_id:
             return {"type": "error", "message": "job_id required"}
 
-        # Mark worker as available again
+        job_uuid = _parse_uuid(job_id, "job_id", session.worker_id)
+        if job_uuid is None:
+            return {"type": "error", "message": "Invalid job_id"}
+
+        # Load job and verify ownership BEFORE mutating any state. Without
+        # this check a buggy or malicious worker could fail a job owned by
+        # someone else, silently dropping it and triggering a refund debit
+        # against the wrong developer.
+        from shared.database import get_session as get_db_session
+        from shared.models import Job
+
+        developer_id: Optional[str] = None
+        ownership_ok = False
+        try:
+            async with get_db_session() as db:
+                from sqlalchemy import select
+                result = await db.execute(
+                    select(Job).where(Job.id == job_uuid)
+                )
+                job = result.scalar_one_or_none()
+                if job is None:
+                    logger.error(
+                        f"Job {job_id} not found when worker {session.worker_id} "
+                        f"reported failure; skipping failure publish"
+                    )
+                elif job.worker_id != session.worker_id:
+                    logger.warning(
+                        f"Worker {session.worker_id} attempted to fail job "
+                        f"{job_id} owned by worker {job.worker_id}; rejecting"
+                    )
+                else:
+                    ownership_ok = True
+                    developer_id = str(job.developer_id)
+        except Exception as e:
+            logger.error(f"Error loading job {job_id} for failure publish: {e}")
+
+        if not ownership_ok or not developer_id:
+            return {"type": "error", "message": "Job not owned by worker"}
+
+        # Mark worker as available again now that ownership is confirmed.
         await session.set_available()
 
         # Publish failure to NATS for payment processor
@@ -283,7 +385,7 @@ class MessageHandler:
         completion_msg = JobCompletionMessage(
             job_id=job_id,
             worker_id=str(session.worker_id),
-            developer_id="",  # Will be filled by payment processor
+            developer_id=developer_id,
             success=False,
             error_message=error_message,
             completed_at=datetime.utcnow(),
@@ -316,8 +418,12 @@ class MessageHandler:
         if not job_id:
             return {"type": "error", "message": "job_id required"}
 
+        job_uuid = _parse_uuid(job_id, "job_id", worker_id)
+        if job_uuid is None:
+            return {"type": "error", "message": "Invalid job_id"}
+
         # Update signaling session
-        signaling = await SignalingSession.load(UUID(job_id))
+        signaling = await SignalingSession.load(job_uuid)
         if not signaling:
             logger.warning(f"No signaling session for job {job_id}")
             return {"type": "error", "message": "Signaling session not found"}
@@ -360,8 +466,12 @@ class MessageHandler:
         if not job_id or not sdp:
             return {"type": "error", "message": "job_id and sdp required"}
 
+        job_uuid = _parse_uuid(job_id, "job_id", worker_id)
+        if job_uuid is None:
+            return {"type": "error", "message": "Invalid job_id"}
+
         # Update signaling session
-        signaling = await SignalingSession.load(UUID(job_id))
+        signaling = await SignalingSession.load(job_uuid)
         if not signaling:
             return {"type": "error", "message": "Signaling session not found"}
 
@@ -392,8 +502,12 @@ class MessageHandler:
         if not job_id or not candidate:
             return {"type": "error", "message": "job_id and candidate required"}
 
+        job_uuid = _parse_uuid(job_id, "job_id", worker_id)
+        if job_uuid is None:
+            return {"type": "error", "message": "Invalid job_id"}
+
         # Update signaling session
-        signaling = await SignalingSession.load(UUID(job_id))
+        signaling = await SignalingSession.load(job_uuid)
         if not signaling:
             return {"type": "error", "message": "Signaling session not found"}
 

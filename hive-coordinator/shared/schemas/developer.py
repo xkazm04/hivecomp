@@ -6,7 +6,7 @@ from datetime import datetime
 from typing import Optional
 from uuid import UUID
 
-from pydantic import BaseModel, EmailStr
+from pydantic import BaseModel, EmailStr, field_validator
 
 
 class DeveloperCreate(BaseModel):
@@ -14,6 +14,13 @@ class DeveloperCreate(BaseModel):
 
     email: EmailStr
     name: Optional[str] = None
+
+    @field_validator("email")
+    @classmethod
+    def normalize_email(cls, v: str) -> str:
+        # Emails are case-insensitive in practice; normalize so 'Alice@x' and
+        # 'alice@x' resolve to the same developer row.
+        return v.lower()
 
 
 class DeveloperResponse(BaseModel):

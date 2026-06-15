@@ -99,10 +99,17 @@ class Job(Base, TimestampMixin):
         default=False,
     )
 
-    # Developer's encryption public key
-    developer_pubkey: Mapped[str] = mapped_column(
-        String(255),
+    # Encryption mode: "e2e" or "transport_only"
+    encryption_mode: Mapped[str] = mapped_column(
+        String(20),
+        default="e2e",
         nullable=False,
+    )
+
+    # Developer's encryption public key (nullable for transport_only jobs)
+    developer_pubkey: Mapped[Optional[str]] = mapped_column(
+        String(255),
+        nullable=True,
     )
 
     # Developer endpoints for direct connection

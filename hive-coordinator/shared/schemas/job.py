@@ -8,23 +8,30 @@ from uuid import UUID
 
 from pydantic import BaseModel, Field
 
+from shared.constants import EncryptionMode, SamplerName, SupportedModel
 from shared.models.job import JobStatus
 
 
 class JobCreate(BaseModel):
     """Schema for job creation."""
 
-    model: str
+    # model, sampler, and encryption_mode are constrained to closed Literal
+    # sets so untrusted client values cannot inject into the downstream NATS
+    # subject "jobs.pending.{model}" (constants.py::SUBJECT_JOB_PENDING).
+    # Free-form strings here previously allowed dot-injection that could
+    # silently lose jobs or match unintended consumer wildcards.
+    model: SupportedModel
     width: int = Field(ge=256, le=2048)
     height: int = Field(ge=256, le=2048)
     steps: int = Field(ge=1, le=100)
     cfg_scale: float = Field(default=7.5, ge=1.0, le=30.0)
-    sampler: str = "euler"
+    sampler: SamplerName = "euler"
     prompt_hash: Optional[str] = None
     is_nsfw: bool = False
-    developer_pubkey: str
+    developer_pubkey: Optional[str] = None
     callback_url: Optional[str] = None
     payload_url: Optional[str] = None
+    encryption_mode: EncryptionMode = "e2e"
 
     # Character consistency
     character_id: Optional[UUID] = Field(
@@ -55,6 +62,7 @@ class JobResponse(BaseModel):
     estimated_credits: int
     actual_credits: Optional[int]
     retry_count: int
+    encryption_mode: str
     created_at: datetime
     assigned_at: Optional[datetime]
     completed_at: Optional[datetime]
@@ -71,11 +79,12 @@ class JobCreateResponse(BaseModel):
     id: UUID
     status: JobStatus
     estimated_credits: int
+    encryption_mode: str
 
-    # WebRTC signaling info
-    signaling_ws_url: str
-    signaling_token: str
-    ice_servers: list[dict]
+    # WebRTC signaling info (omitted for transport_only jobs)
+    signaling_ws_url: Optional[str] = None
+    signaling_token: Optional[str] = None
+    ice_servers: Optional[list[dict]] = None
 
     class Config:
         from_attributes = True

@@ -35,6 +35,8 @@ class WorkerSession(BaseModel):
     gpu_vram_mb: Optional[int] = None
     accepts_nsfw: bool = False
     max_resolution: Optional[int] = None
+    worker_type: str = "gpu"
+    supports_encryption: bool = True
 
     def redis_key(self) -> str:
         """Get Redis key for this session."""

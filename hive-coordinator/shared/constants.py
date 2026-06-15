@@ -4,6 +4,8 @@ Application constants for GPU Hive Coordinator.
 Centralized configuration values for easy maintenance.
 """
 
+from typing import Literal, get_args
+
 # =============================================================================
 # Reputation System
 # =============================================================================
@@ -107,9 +109,9 @@ MIN_WITHDRAWAL_CREDITS = 1000
 DEFAULT_PRICE_PER_IMAGE = 10
 
 MODEL_BASE_COSTS = {
-    "sd-1.5": 5,
-    "sdxl-turbo": 8,
-    "sdxl-base": 10,
+    "sd35-medium": 8,
+    "sd35-large": 15,
+    "sd35-large-turbo": 12,
     "flux-schnell": 15,
     "flux-dev": 25,
 }
@@ -167,10 +169,77 @@ MIN_PAGE_SIZE = 1
 # Supported Models
 # =============================================================================
 
-SUPPORTED_MODELS = [
-    "sd-1.5",
-    "sdxl-turbo",
-    "sdxl-base",
+# The Literal alias is the single source of truth — it doubles as the OpenAPI
+# enum constraint in JobCreate. The list form is derived for runtime use
+# (membership checks, NATS subject construction).
+SupportedModel = Literal[
+    "sd35-medium",
+    "sd35-large",
+    "sd35-large-turbo",
     "flux-schnell",
     "flux-dev",
 ]
+SUPPORTED_MODELS = list(get_args(SupportedModel))
+
+
+# =============================================================================
+# Samplers
+# =============================================================================
+
+# Mirrors hive/src-tauri/src/jobs/validation.rs::VALID_SAMPLERS.
+SamplerName = Literal[
+    "euler",
+    "euler_a",
+    "heun",
+    "dpm2",
+    "dpm++2s_a",
+    "dpm++2m",
+    "dpm++2mv2",
+    "lcm",
+]
+VALID_SAMPLERS = list(get_args(SamplerName))
+
+
+# =============================================================================
+# Encryption Modes
+# =============================================================================
+
+ENCRYPTION_E2E = "e2e"
+ENCRYPTION_TRANSPORT_ONLY = "transport_only"
+EncryptionMode = Literal["e2e", "transport_only"]
+VALID_ENCRYPTION_MODES = list(get_args(EncryptionMode))
+
+
+# =============================================================================
+# Worker Types
+# =============================================================================
+
+WORKER_TYPE_GPU = "gpu"
+WORKER_TYPE_SERVERLESS = "serverless"
+WORKER_TYPE_CLOUD_GPU = "cloud_gpu"
+VALID_WORKER_TYPES = [WORKER_TYPE_GPU, WORKER_TYPE_SERVERLESS, WORKER_TYPE_CLOUD_GPU]
+
+
+# =============================================================================
+# Serverless Configuration
+# =============================================================================
+
+SERVERLESS_MODEL_MAP = {
+    "flux-schnell": "fal-ai/flux/schnell",
+}
+SERVERLESS_SUPPORTED_MODELS = list(SERVERLESS_MODEL_MAP.keys())
+SERVERLESS_COST_MARKUP_PERCENT = 20.0
+
+
+# =============================================================================
+# Auto-Scaling Defaults
+# =============================================================================
+
+AUTOSCALER_DEFAULT_POLL_INTERVAL = 30  # seconds
+AUTOSCALER_DEFAULT_SCALE_UP_THRESHOLD = 5  # pending jobs per model
+AUTOSCALER_DEFAULT_SCALE_DOWN_IDLE = 5  # minutes
+AUTOSCALER_DEFAULT_COOLDOWN = 300  # seconds between scaling actions
+AUTOSCALER_DEFAULT_MAX_WORKERS = 3
+AUTOSCALER_DEFAULT_MIN_WORKERS = 0
+AUTOSCALER_DEFAULT_MAX_HOURLY_SPEND = 10.0  # USD
+AUTOSCALER_DEFAULT_MAX_DAILY_SPEND = 100.0  # USD

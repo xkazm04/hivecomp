@@ -5,6 +5,7 @@ Jobs are published to NATS for the matcher service to process.
 """
 
 import logging
+import math
 from datetime import datetime
 from typing import Optional
 from uuid import UUID
@@ -25,6 +26,11 @@ from shared.constants import (
     MIN_JOB_COST,
     SUPPORTED_MODELS,
     SUBJECT_JOB_PENDING,
+    ENCRYPTION_E2E,
+    ENCRYPTION_TRANSPORT_ONLY,
+    VALID_ENCRYPTION_MODES,
+    SERVERLESS_SUPPORTED_MODELS,
+    SERVERLESS_COST_MARKUP_PERCENT,
 )
 from shared.ice_servers import get_ice_servers
 from shared.config import get_settings
@@ -63,14 +69,41 @@ async def create_job(
 
     The job is published to NATS for the matcher service to assign to a worker.
     Credits are reserved from the developer's balance.
-    Returns signaling info for WebRTC direct connection to the assigned worker.
+
+    Encryption modes:
+    - "e2e": Full E2E encryption (default). Requires developer_pubkey.
+      Returns signaling info for WebRTC direct connection.
+    - "transport_only": No E2E encryption. Model must be in SERVERLESS_SUPPORTED_MODELS.
+      Skips signaling session. Applies serverless cost markup.
     """
+    # Validate encryption mode
+    if data.encryption_mode not in VALID_ENCRYPTION_MODES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Invalid encryption_mode: {data.encryption_mode}. Valid: {VALID_ENCRYPTION_MODES}",
+        )
+
     # Validate model
     if data.model not in SUPPORTED_MODELS:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"Unsupported model: {data.model}. Supported: {SUPPORTED_MODELS}",
         )
+
+    # Encryption-mode-specific validation
+    if data.encryption_mode == ENCRYPTION_E2E:
+        if not data.developer_pubkey:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="developer_pubkey is required for e2e encryption mode",
+            )
+    elif data.encryption_mode == ENCRYPTION_TRANSPORT_ONLY:
+        if data.model not in SERVERLESS_SUPPORTED_MODELS:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Model {data.model} not available for transport_only mode. "
+                       f"Supported: {SERVERLESS_SUPPORTED_MODELS}",
+            )
 
     # Validate character if provided
     character = None
@@ -94,8 +127,15 @@ async def create_job(
                 detail=f"Character not ready. Status: {character.status}",
             )
 
-    # Estimate cost
+    # Estimate cost (with serverless markup for transport_only).
+    # Use math.ceil() so the markup is never truncated to zero on cheap jobs —
+    # e.g. cost=3 * 1.20 = 3.6 → int() yields 3 (markup lost), ceil() yields 4.
     estimated_cost = estimate_cost(data)
+    if data.encryption_mode == ENCRYPTION_TRANSPORT_ONLY and SERVERLESS_COST_MARKUP_PERCENT > 0:
+        marked_up = math.ceil(estimated_cost * (1 + SERVERLESS_COST_MARKUP_PERCENT / 100))
+        # Guarantee at least 1 credit of markup so a non-zero markup percent
+        # always produces a strictly higher cost than the underlying e2e price.
+        estimated_cost = max(marked_up, estimated_cost + 1)
 
     # Check balance
     available = developer.credits_balance - developer.credits_reserved
@@ -119,6 +159,7 @@ async def create_job(
         sampler=data.sampler,
         prompt_hash=data.prompt_hash,
         is_nsfw=data.is_nsfw,
+        encryption_mode=data.encryption_mode,
         developer_pubkey=data.developer_pubkey,
         callback_url=data.callback_url,
         payload_url=data.payload_url,
@@ -134,27 +175,29 @@ async def create_job(
     if character:
         character.generation_count += 1
 
-    # Create signaling session for WebRTC
-    try:
-        signaling_session = await SignalingSession.create(
-            job_id=job.id,
-            developer_id=developer.id,
-        )
-    except Exception as e:
-        logger.error(f"Failed to create signaling session for job {job.id}: {e}")
-        # Release reserved credits since job creation failed
-        developer.credits_reserved -= estimated_cost
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail=f"Signaling service unavailable: {e}",
-        )
+    # Set up signaling for E2E jobs only
+    signaling_ws_url = None
+    signaling_token = None
+    ice_servers = None
 
-    # Generate signaling token
-    signaling_token = generate_signaling_token(str(job.id))
+    if data.encryption_mode == ENCRYPTION_E2E:
+        try:
+            signaling_session = await SignalingSession.create(
+                job_id=job.id,
+                developer_id=developer.id,
+            )
+        except Exception as e:
+            logger.error(f"Failed to create signaling session for job {job.id}: {e}")
+            developer.credits_reserved -= estimated_cost
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=f"Signaling service unavailable: {e}",
+            )
 
-    # Build signaling WebSocket URL
-    dispatcher_host = settings.dispatcher_url or "ws://localhost:8001"
-    signaling_ws_url = f"{dispatcher_host}/v1/signaling/{job.id}?token={signaling_token}"
+        signaling_token = generate_signaling_token(str(job.id))
+        dispatcher_host = settings.dispatcher_url or "ws://localhost:8001"
+        signaling_ws_url = f"{dispatcher_host}/v1/signaling/{job.id}?token={signaling_token}"
+        ice_servers = get_ice_servers()
 
     # Publish to NATS for matcher
     subject = SUBJECT_JOB_PENDING.format(model=data.model)
@@ -172,6 +215,7 @@ async def create_job(
         payload_url=data.payload_url,
         callback_url=data.callback_url,
         estimated_credits=estimated_cost,
+        encryption_mode=data.encryption_mode,
         created_at=datetime.utcnow(),
     )
 
@@ -179,7 +223,6 @@ async def create_job(
         await nats.publish(subject, message)
     except Exception as e:
         logger.error(f"Failed to publish job {job.id} to NATS: {e}")
-        # Release reserved credits since job creation failed
         developer.credits_reserved -= estimated_cost
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -190,9 +233,10 @@ async def create_job(
         id=job.id,
         status=job.status,
         estimated_credits=estimated_cost,
+        encryption_mode=data.encryption_mode,
         signaling_ws_url=signaling_ws_url,
         signaling_token=signaling_token,
-        ice_servers=get_ice_servers(),
+        ice_servers=ice_servers,
     )
 
 

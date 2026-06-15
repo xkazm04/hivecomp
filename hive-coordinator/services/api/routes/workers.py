@@ -110,6 +110,8 @@ async def register_worker(
         max_resolution=data.max_resolution,
         region=data.region,
         accepts_nsfw=data.accepts_nsfw,
+        worker_type=data.worker_type,
+        supports_encryption=data.supports_encryption,
     )
     db.add(worker)
     await db.flush()
@@ -176,7 +178,7 @@ async def get_worker_earnings(
 async def get_worker_job_history(
     worker: CurrentWorker,
     db: DbSession,
-    status: Optional[str] = None,
+    status_filter: Optional[str] = None,
     limit: int = 50,
     offset: int = 0,
 ):
@@ -192,14 +194,14 @@ async def get_worker_job_history(
     query = select(Job).where(Job.worker_id == worker.id)
 
     # Filter by status if provided
-    if status:
+    if status_filter:
         try:
-            job_status = JobStatus(status)
+            job_status = JobStatus(status_filter)
             query = query.where(Job.status == job_status)
         except ValueError:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"Invalid status: {status}",
+                detail=f"Invalid status: {status_filter}",
             )
 
     # Get total count
@@ -558,6 +560,47 @@ async def accept_job(
     }
 
 
+@router.post("/me/drain")
+async def start_drain(
+    worker: CurrentWorker,
+    db: DbSession,
+):
+    """
+    Start graceful drain on this worker.
+
+    The matcher will stop assigning new jobs to this worker; any in-flight
+    job is allowed to finish. The worker should transition itself to offline
+    (is_online=False) once the current job completes.
+
+    Mirrors `kubectl drain` / Heroku dyno drain / AWS instance protection so
+    operators can close their laptop or reboot without forfeiting in-flight
+    work and damaging reputation.
+    """
+    worker.is_draining = True
+    # Workers in drain must not appear as marketplace-available.
+    worker.is_available = False
+    await db.flush()
+    logger.info(f"Worker {worker.id} entered drain mode")
+    return {
+        "is_draining": True,
+        "is_available": worker.is_available,
+        "current_job_id": str(worker.current_job_id) if worker.current_job_id else None,
+    }
+
+
+@router.post("/me/drain/cancel")
+async def cancel_drain(
+    worker: CurrentWorker,
+    db: DbSession,
+):
+    """Cancel a drain in progress; the worker resumes accepting new jobs."""
+    worker.is_draining = False
+    worker.is_available = True
+    await db.flush()
+    logger.info(f"Worker {worker.id} cancelled drain mode")
+    return {"is_draining": False, "is_available": True}
+
+
 @router.post("/me/marketplace/enable")
 async def enable_marketplace(
     worker: CurrentWorker,
@@ -608,8 +651,22 @@ async def get_network_stats(
     )
     available_count = available_result.scalar() or 0
 
+    # Count pending jobs
+    pending_result = await db.execute(
+        select(func.count()).where(Job.status == JobStatus.PENDING)
+    )
+    pending_count = pending_result.scalar() or 0
+
+    # Count processing jobs
+    processing_result = await db.execute(
+        select(func.count()).where(Job.status == JobStatus.PROCESSING)
+    )
+    processing_count = processing_result.scalar() or 0
+
     return {
         "workers_online": online_count,
         "workers_total": total_count,
         "workers_available": available_count,
+        "total_pending": pending_count,
+        "total_processing": processing_count,
     }

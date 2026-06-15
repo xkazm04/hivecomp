@@ -70,6 +70,13 @@ class Worker(Base, TimestampMixin):
         default=True,
         nullable=False,
     )
+    # Graceful drain: when True the matcher skips this worker so it can finish
+    # its in-flight job without being re-assigned, then transition to offline.
+    is_draining: Mapped[bool] = mapped_column(
+        Boolean,
+        default=False,
+        nullable=False,
+    )
     last_heartbeat: Mapped[Optional[datetime]] = mapped_column(
         DateTime,
         nullable=True,
@@ -120,6 +127,18 @@ class Worker(Base, TimestampMixin):
     credits_withdrawn: Mapped[int] = mapped_column(
         Integer,
         default=0,
+        nullable=False,
+    )
+
+    # Cloud worker type
+    worker_type: Mapped[str] = mapped_column(
+        String(20),
+        default="gpu",
+        nullable=False,
+    )
+    supports_encryption: Mapped[bool] = mapped_column(
+        Boolean,
+        default=True,
         nullable=False,
     )
 

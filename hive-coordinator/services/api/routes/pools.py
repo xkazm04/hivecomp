@@ -497,9 +497,12 @@ async def join_pool(
             detail=f"Minimum reputation {min_reputation} required to join this pool",
         )
 
-    # Check member limit
+    # Check member limit. max_members == 0 is treated as "unlimited" to be
+    # defensive against legacy/Rust-default configs that stored a 0 sentinel
+    # (which would otherwise lock every applicant out with "at maximum
+    # capacity").
     max_members = config.get("max_members", 100)
-    if pool.member_count >= max_members:
+    if max_members and pool.member_count >= max_members:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Pool is at maximum capacity",

@@ -127,6 +127,8 @@ class ConnectionManager:
                 gpu_vram_mb=worker.gpu_vram_mb,
                 accepts_nsfw=worker.accepts_nsfw,
                 max_resolution=worker.max_resolution,
+                worker_type=worker.worker_type,
+                supports_encryption=worker.supports_encryption,
             )
             await session.save()
 
@@ -295,15 +297,24 @@ class ConnectionManager:
         Returns:
             Number of workers that received the message
         """
-        count = 0
-        for worker_id, websocket in self.local_connections.items():
+        # Snapshot worker IDs first: send_to_worker() can call disconnect() on
+        # failure, which mutates self.local_connections. Iterating the live dict
+        # across awaits would raise "dictionary changed size during iteration".
+        worker_ids = list(self.local_connections.keys())
+
+        async def deliver(worker_id: UUID) -> bool:
             session = await WorkerSession.load(worker_id)
-            if session and session.is_available:
-                if model and model not in session.supported_models:
-                    continue
-                if await self.send_to_worker(worker_id, message):
-                    count += 1
-        return count
+            if not session or not session.is_available:
+                return False
+            if model and model not in session.supported_models:
+                return False
+            return await self.send_to_worker(worker_id, message)
+
+        results = await asyncio.gather(
+            *(deliver(wid) for wid in worker_ids),
+            return_exceptions=True,
+        )
+        return sum(1 for r in results if r is True)
 
     @property
     def connection_count(self) -> int:

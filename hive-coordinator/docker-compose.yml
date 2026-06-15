@@ -71,6 +71,40 @@ services:
     restart: unless-stopped
     command: python services/matcher/main.py
 
+  autoscaler:
+    build: .
+    ports:
+      - "8004:8004"
+    environment:
+      - AUTOSCALER_COORDINATOR_URL=http://api:8000
+      - AUTOSCALER_WORKER_COORDINATOR_URL=${AUTOSCALER_WORKER_COORDINATOR_URL:-}
+      - AUTOSCALER_WORKER_DISPATCHER_URL=${AUTOSCALER_WORKER_DISPATCHER_URL:-}
+      - AUTOSCALER_DO_API_TOKEN=${AUTOSCALER_DO_API_TOKEN:-}
+      - AUTOSCALER_DO_REGION=${AUTOSCALER_DO_REGION:-nyc1}
+      - AUTOSCALER_DO_GPU_SIZE=${AUTOSCALER_DO_GPU_SIZE:-gpu-h100x1-80gb}
+      - AUTOSCALER_DO_SNAPSHOT_ID=${AUTOSCALER_DO_SNAPSHOT_ID:-}
+      - AUTOSCALER_DO_SSH_KEYS=${AUTOSCALER_DO_SSH_KEYS:-}
+      - AUTOSCALER_DO_VPC_UUID=${AUTOSCALER_DO_VPC_UUID:-}
+      - AUTOSCALER_MAX_WORKERS=${AUTOSCALER_MAX_WORKERS:-3}
+      - AUTOSCALER_MIN_WORKERS=${AUTOSCALER_MIN_WORKERS:-0}
+      - AUTOSCALER_SCALE_UP_QUEUE_DEPTH=${AUTOSCALER_SCALE_UP_QUEUE_DEPTH:-5}
+      - AUTOSCALER_SCALE_DOWN_IDLE_MINUTES=${AUTOSCALER_SCALE_DOWN_IDLE_MINUTES:-5}
+      - AUTOSCALER_MAX_HOURLY_SPEND=${AUTOSCALER_MAX_HOURLY_SPEND:-10.0}
+      - AUTOSCALER_MAX_DAILY_SPEND=${AUTOSCALER_MAX_DAILY_SPEND:-100.0}
+      - AUTOSCALER_HEALTH_PORT=8004
+      - PYTHONPATH=/app
+    depends_on:
+      api:
+        condition: service_healthy
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8004/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+    command: python services/autoscaler/main.py
+
   extraction:
     build:
       context: .

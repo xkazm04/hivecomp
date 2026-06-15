@@ -2,12 +2,16 @@
 Application configuration loaded from environment variables.
 """
 
-import os
 from functools import lru_cache
 from typing import List
 
-from pydantic import field_validator, ConfigDict
+from pydantic import model_validator, ConfigDict
 from pydantic_settings import BaseSettings
+
+
+# Default placeholder for unset secrets. Any field still equal to this in
+# production environments is rejected by validate_production_secrets.
+DEFAULT_SECRET_PLACEHOLDER = "change-me-in-production"
 
 
 class Settings(BaseSettings):
@@ -31,8 +35,8 @@ class Settings(BaseSettings):
     nats_password: str = ""
 
     # Security
-    api_key_salt: str = "change-me-in-production"
-    jwt_secret: str = "change-me-in-production"
+    api_key_salt: str = DEFAULT_SECRET_PLACEHOLDER
+    jwt_secret: str = DEFAULT_SECRET_PLACEHOLDER
     jwt_algorithm: str = "HS256"
 
     # CORS
@@ -62,17 +66,33 @@ class Settings(BaseSettings):
     # Extraction Settings
     gpu_enabled: bool = True  # Use GPU for extraction if available
 
-    @field_validator("api_key_salt", "jwt_secret")
-    @classmethod
-    def validate_secrets_in_production(cls, v: str, info) -> str:
-        """Ensure secrets are changed from defaults in production."""
-        env = os.getenv("ENVIRONMENT", "development")
-        if env == "production" and v == "change-me-in-production":
+    @model_validator(mode="after")
+    def validate_production_secrets(self) -> "Settings":
+        """
+        Reject default placeholder secrets when running in production.
+
+        Compares against the resolved ``self.environment`` rather than
+        ``os.getenv("ENVIRONMENT")`` — a field validator reading the OS env
+        directly can disagree with the field whenever Settings is built from
+        constructor args or from a .env file that diverges from the process
+        environment, silently shipping default secrets to production.
+        """
+        if self.environment != "production":
+            return self
+
+        offending = [
+            name
+            for name in ("api_key_salt", "jwt_secret")
+            if getattr(self, name) == DEFAULT_SECRET_PLACEHOLDER
+        ]
+        if offending:
+            joined = ", ".join(offending)
+            env_vars = ", ".join(name.upper() for name in offending)
             raise ValueError(
-                f"{info.field_name} must be set to a secure value in production. "
-                f"Set the {info.field_name.upper()} environment variable."
+                f"{joined} must be set to a secure value in production. "
+                f"Set the {env_vars} environment variable(s)."
             )
-        return v
+        return self
 
     @property
     def cors_origins_list(self) -> List[str]:

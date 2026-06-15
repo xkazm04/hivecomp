@@ -24,11 +24,14 @@ async def register_developer(
     Returns the API key which should be stored securely.
     The API key cannot be retrieved again after this response.
     """
-    # Check if email already exists
-    from sqlalchemy import select
+    # Check if email already exists (case-insensitive: 'Alice@x' == 'alice@x').
+    # DeveloperCreate normalizes via field_validator; func.lower() guards against
+    # any other call sites and matches the unique functional index in migration 009.
+    from sqlalchemy import func, select
 
+    email = data.email.lower()
     result = await db.execute(
-        select(Developer).where(Developer.email == data.email)
+        select(Developer).where(func.lower(Developer.email) == email)
     )
     if result.scalar_one_or_none():
         raise HTTPException(
@@ -41,7 +44,7 @@ async def register_developer(
 
     # Create developer
     developer = Developer(
-        email=data.email,
+        email=email,
         name=data.name,
         api_key_hash=api_key_hash,
     )

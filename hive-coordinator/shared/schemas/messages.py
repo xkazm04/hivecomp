@@ -25,10 +25,11 @@ class JobPendingMessage(BaseModel):
     cfg_scale: float
     sampler: str
     is_nsfw: bool
-    developer_pubkey: str
+    developer_pubkey: Optional[str] = None
     payload_url: Optional[str]
     callback_url: Optional[str]
     estimated_credits: int
+    encryption_mode: str = "e2e"
     created_at: datetime
 
 
@@ -47,10 +48,11 @@ class JobAssignedMessage(BaseModel):
     steps: int
     cfg_scale: float
     sampler: str
-    developer_pubkey: str
+    developer_pubkey: Optional[str] = None
     payload_url: str
     result_url: str
     timeout_seconds: int
+    encryption_mode: str = "e2e"
     assigned_at: datetime
 
 
