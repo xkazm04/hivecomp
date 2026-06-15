@@ -155,7 +155,9 @@ impl ModelService {
     /// Check if a model file exists
     pub fn check_model_exists(model_id: &str, filename: &str) -> Result<ModelFileInfo, String> {
         let models_dir = Self::get_models_directory()?;
-        let model_path = models_dir.join(filename);
+        let model_path =
+            crate::path_safety::safe_join_filename("check_model_exists", &models_dir, filename)
+                .map_err(|e| e.to_error_string())?;
 
         let exists = model_path.exists();
         let size_bytes = if exists {
@@ -184,7 +186,12 @@ impl ModelService {
         let results: Vec<ModelFileInfo> = models
             .into_iter()
             .map(|(model_id, filename)| {
-                let model_path = models_dir.join(&filename);
+                let model_path = crate::path_safety::safe_join_filename(
+                    "check_models_exist",
+                    &models_dir,
+                    &filename,
+                )
+                .map_err(|e| e.to_error_string())?;
                 let exists = model_path.exists();
                 let size_bytes = if exists {
                     std::fs::metadata(&model_path)
@@ -194,15 +201,15 @@ impl ModelService {
                     0
                 };
 
-                ModelFileInfo {
+                Ok(ModelFileInfo {
                     id: model_id,
                     filename,
                     path: model_path.to_string_lossy().to_string(),
                     size_bytes,
                     exists,
-                }
+                })
             })
-            .collect();
+            .collect::<Result<Vec<ModelFileInfo>, String>>()?;
 
         Ok(results)
     }
@@ -224,8 +231,15 @@ impl ModelService {
         );
 
         let models_dir = Self::get_models_directory()?;
+
+        // SECURITY: `subdirectory` and `filename` are client-supplied (reachable
+        // from any renderer, including via XSS). Validate them lexically before
+        // they reach `create_dir_all` / file writes so they cannot escape the
+        // models directory via `..`, absolute paths, or drive prefixes.
         let target_dir = if let Some(subdir) = subdirectory {
-            let dir = models_dir.join(subdir);
+            let dir =
+                crate::path_safety::safe_join_subdir("download_model", &models_dir, subdir)
+                    .map_err(|e| e.to_error_string())?;
             if !dir.exists() {
                 std::fs::create_dir_all(&dir).map_err(|e| {
                     AppError::directory_create_failed(
@@ -240,7 +254,10 @@ impl ModelService {
         } else {
             models_dir.clone()
         };
-        let model_path = target_dir.join(filename);
+        // `filename` must be a single safe segment relative to `target_dir`.
+        let model_path =
+            crate::path_safety::safe_join_filename("download_model", &target_dir, filename)
+                .map_err(|e| e.to_error_string())?;
         let temp_path = target_dir.join(format!("{}.downloading", filename));
 
         // Check if model already exists and verify checksum if provided
@@ -867,7 +884,9 @@ impl ModelService {
         info!("Removing model: {} ({})", model_id, filename);
 
         let models_dir = Self::get_models_directory()?;
-        let model_path = models_dir.join(filename);
+        let model_path =
+            crate::path_safety::safe_join_filename("remove_model", &models_dir, filename)
+                .map_err(|e| e.to_error_string())?;
 
         if model_path.exists() {
             tokio::fs::remove_file(&model_path).await.map_err(|e| {

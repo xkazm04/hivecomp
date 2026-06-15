@@ -6,6 +6,7 @@ pub mod events;
 pub mod jobs;
 pub mod models;
 pub mod network;
+pub mod path_safety;
 pub mod services;
 pub mod state;
 pub mod tracing_setup;

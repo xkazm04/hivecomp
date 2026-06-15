@@ -147,9 +147,15 @@ pub async fn run_test_generation(
     // Find the sd.cpp binary
     let sd_binary = find_sd_binary()?;
 
-    // Get model path
+    // Get model path. `model_filename` is client-supplied; validate it cannot
+    // escape the models directory before joining (path-traversal hardening).
     let models_dir = get_models_directory()?;
-    let model_path = models_dir.join(&model_filename);
+    let model_path = crate::path_safety::safe_join_filename(
+        "run_test_generation",
+        &models_dir,
+        &model_filename,
+    )
+    .map_err(|e| e.to_error_string())?;
 
     if !model_path.exists() {
         return Err(AppError::model_not_found(&model_id, "run_test_generation")

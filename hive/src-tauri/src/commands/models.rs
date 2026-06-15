@@ -56,8 +56,13 @@ pub async fn check_dependency_exists(
     subdirectory: String,
 ) -> Result<ModelFileInfo, String> {
     let models_dir = ModelService::get_models_directory()?;
-    let dep_dir = models_dir.join(&subdirectory);
-    let dep_path = dep_dir.join(&filename);
+    let dep_path = crate::path_safety::safe_join_subdir_filename(
+        "check_dependency_exists",
+        &models_dir,
+        &subdirectory,
+        &filename,
+    )
+    .map_err(|e| e.to_error_string())?;
 
     let exists = dep_path.exists();
     let size_bytes = if exists {
@@ -134,7 +139,12 @@ pub async fn verify_model_checksum(
     tracing::info!("Verifying checksum for model: {} ({})", model_id, filename);
 
     let models_dir = ModelService::get_models_directory()?;
-    let model_path = models_dir.join(&filename);
+    let model_path = crate::path_safety::safe_join_filename(
+        "verify_model_checksum",
+        &models_dir,
+        &filename,
+    )
+    .map_err(|e| e.to_error_string())?;
 
     if !model_path.exists() {
         return Ok(ChecksumVerificationResult {
@@ -190,7 +200,12 @@ pub async fn get_model_hash(
     tracing::info!("Computing hash for model: {} ({})", model_id, filename);
 
     let models_dir = ModelService::get_models_directory()?;
-    let model_path = models_dir.join(&filename);
+    let model_path = crate::path_safety::safe_join_filename(
+        "get_model_hash",
+        &models_dir,
+        &filename,
+    )
+    .map_err(|e| e.to_error_string())?;
 
     if !model_path.exists() {
         return Err(crate::errors::AppError::model_not_found(&model_id, "get_model_hash").to_error_string());
