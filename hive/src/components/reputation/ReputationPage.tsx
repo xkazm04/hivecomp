@@ -269,35 +269,35 @@ export function ReputationPage({ className }: ReputationPageProps) {
                   <div className="text-gray-400">{stats.totalRatings} total ratings</div>
                 </div>
 
-                {/* Rating breakdown */}
-                <div className="space-y-2 mt-6">
-                  {[5, 4, 3, 2, 1].map((rating) => {
-                    // Mock distribution - in real app would come from backend
-                    const percentage =
-                      rating === 5
-                        ? 75
-                        : rating === 4
-                          ? 20
-                          : rating === 3
-                            ? 4
-                            : rating === 2
-                              ? 1
-                              : 0;
-                    return (
-                      <div key={rating} className="flex items-center gap-2 text-sm">
-                        <span className="w-3 text-gray-400">{rating}</span>
-                        <StarIcon className="w-4 h-4 text-yellow-400" />
-                        <div className="flex-1 h-2 rounded-full bg-comqute-darker overflow-hidden">
-                          <div
-                            className="h-full bg-yellow-400 rounded-full"
-                            style={{ width: `${percentage}%` }}
-                          />
+                {/* Rating breakdown — derived from real feedback entries */}
+                {recentFeedback.length > 0 ? (
+                  <div className="space-y-2 mt-6">
+                    {[5, 4, 3, 2, 1].map((rating) => {
+                      const count = recentFeedback.filter((f) => f.rating === rating).length;
+                      const percentage = Math.round((count / recentFeedback.length) * 100);
+                      return (
+                        <div key={rating} className="flex items-center gap-2 text-sm">
+                          <span className="w-3 text-gray-400">{rating}</span>
+                          <StarIcon className="w-4 h-4 text-yellow-400" />
+                          <div className="flex-1 h-2 rounded-full bg-comqute-darker overflow-hidden">
+                            <div
+                              className="h-full bg-yellow-400 rounded-full"
+                              style={{ width: `${percentage}%` }}
+                            />
+                          </div>
+                          <span className="w-8 text-right text-gray-500">{percentage}%</span>
                         </div>
-                        <span className="w-8 text-right text-gray-500">{percentage}%</span>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  <div
+                    className="text-center py-6 mt-6 text-gray-500 text-sm"
+                    data-testid="rating-distribution-empty"
+                  >
+                    No feedback yet
+                  </div>
+                )}
               </div>
             </div>
 
