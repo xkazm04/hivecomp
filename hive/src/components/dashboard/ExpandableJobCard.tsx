@@ -590,6 +590,10 @@ interface ExpandableJobCardProps {
   onToggle?: (isExpanded: boolean) => void;
   onAccept?: (jobId: string) => void;
   isAccepting?: boolean;
+  /** Real job-detail telemetry is being fetched from the backend */
+  isLoadingDetails?: boolean;
+  /** Error message if the job-detail fetch failed (null when none) */
+  detailsError?: string | null;
   className?: string;
   itemRef?: (el: HTMLDivElement | null) => void;
   style?: React.CSSProperties;
@@ -601,6 +605,8 @@ export function ExpandableJobCard({
   onToggle,
   onAccept,
   isAccepting,
+  isLoadingDetails = false,
+  detailsError = null,
   className,
   itemRef,
   style,
@@ -643,6 +649,18 @@ export function ExpandableJobCard({
   const hasFailed = job.status === 'failed';
   const isProcessing = job.status === 'processing';
   const canAccept = job.status === 'waiting' && onAccept;
+
+  // Whether any real telemetry has been populated for this job. When false,
+  // the tab panels would all show their empty states — so for terminal jobs
+  // (where telemetry is expected but absent) we show a single clean
+  // "no details available" message instead of four empty tabs.
+  const hasTelemetry =
+    job.logs.length > 0 ||
+    job.output.length > 0 ||
+    !!job.inferenceParams ||
+    !!job.gpuMetrics ||
+    !!job.errorTrace ||
+    job.tokensProcessed !== undefined;
 
   return (
     <div
@@ -742,6 +760,35 @@ export function ExpandableJobCard({
             className="overflow-hidden"
           >
             <div className="px-3 pb-3 space-y-density-sm">
+              {/* Detail fetch error (real backend call failed) */}
+              {detailsError && !job.errorTrace && (
+                <div
+                  className="p-3 bg-red-500/10 border border-red-500/30 rounded-lg flex items-start gap-density-xs"
+                  data-testid="job-details-error"
+                  role="alert"
+                >
+                  <svg
+                    className="w-4 h-4 text-red-400 mt-0.5 flex-shrink-0"
+                    fill="none"
+                    stroke="currentColor"
+                    viewBox="0 0 24 24"
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      strokeWidth={2}
+                      d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"
+                    />
+                  </svg>
+                  <div className="min-w-0">
+                    <div className="text-red-400 font-medium text-fluid-sm">
+                      Couldn’t load job details
+                    </div>
+                    <p className="text-gray-400 text-fluid-xs mt-0.5 break-words">{detailsError}</p>
+                  </div>
+                </div>
+              )}
+
               {/* Error trace (if failed) */}
               {job.errorTrace && <ErrorTracePanel errorTrace={job.errorTrace} />}
 
@@ -772,63 +819,85 @@ export function ExpandableJobCard({
                 )}
               </div>
 
-              {/* Tabs */}
-              <div className="flex gap-1 border-b border-gray-700" role="tablist">
-                <TabButton
-                  tab="logs"
-                  activeTab={state.activeTab}
-                  onClick={setActiveTab}
-                  hasContent={job.logs.length > 0}
-                  hasError={job.logs.some((l) => l.level === 'error')}
-                />
-                <TabButton
-                  tab="params"
-                  activeTab={state.activeTab}
-                  onClick={setActiveTab}
-                  hasContent={!!job.inferenceParams}
-                />
-                <TabButton
-                  tab="metrics"
-                  activeTab={state.activeTab}
-                  onClick={setActiveTab}
-                  hasContent={!!job.gpuMetrics || !!job.tokensProcessed}
-                />
-                <TabButton
-                  tab="output"
-                  activeTab={state.activeTab}
-                  onClick={setActiveTab}
-                  hasContent={job.output.length > 0}
-                />
-              </div>
+              {isLoadingDetails && !hasTelemetry ? (
+                // Real telemetry is being fetched — show a skeleton, not fake data
+                <div
+                  className="flex items-center justify-center gap-density-xs h-32 text-gray-500 text-fluid-sm"
+                  data-testid="job-details-loading"
+                >
+                  <Spinner size="sm" />
+                  <span>Loading job details…</span>
+                </div>
+              ) : !hasTelemetry && !detailsError ? (
+                // Fetch resolved but the backend has no telemetry for this job yet.
+                // Show a clean empty state instead of fabricated logs/metrics.
+                <div
+                  className="flex items-center justify-center h-32 text-gray-500 text-fluid-sm text-center px-4"
+                  data-testid="job-details-empty"
+                >
+                  No execution details available for this job yet.
+                </div>
+              ) : (
+                <>
+                  {/* Tabs */}
+                  <div className="flex gap-1 border-b border-gray-700" role="tablist">
+                    <TabButton
+                      tab="logs"
+                      activeTab={state.activeTab}
+                      onClick={setActiveTab}
+                      hasContent={job.logs.length > 0}
+                      hasError={job.logs.some((l) => l.level === 'error')}
+                    />
+                    <TabButton
+                      tab="params"
+                      activeTab={state.activeTab}
+                      onClick={setActiveTab}
+                      hasContent={!!job.inferenceParams}
+                    />
+                    <TabButton
+                      tab="metrics"
+                      activeTab={state.activeTab}
+                      onClick={setActiveTab}
+                      hasContent={!!job.gpuMetrics || !!job.tokensProcessed}
+                    />
+                    <TabButton
+                      tab="output"
+                      activeTab={state.activeTab}
+                      onClick={setActiveTab}
+                      hasContent={job.output.length > 0}
+                    />
+                  </div>
 
-              {/* Tab content */}
-              <div role="tabpanel" data-testid={`tab-content-${state.activeTab}`}>
-                {state.activeTab === 'logs' && (
-                  <LogsPanel
-                    logs={job.logs}
-                    autoScroll={state.autoScrollLogs}
-                    onToggleAutoScroll={toggleAutoScrollLogs}
-                  />
-                )}
-                {state.activeTab === 'params' && <ParamsPanel params={job.inferenceParams} />}
-                {state.activeTab === 'metrics' && (
-                  <MetricsPanel
-                    metrics={job.gpuMetrics}
-                    tokensProcessed={job.tokensProcessed}
-                    tokensPerSecond={job.tokensPerSecond}
-                    inputTokens={job.inputTokens}
-                    outputTokens={job.outputTokens}
-                    durationMs={job.durationMs}
-                  />
-                )}
-                {state.activeTab === 'output' && (
-                  <OutputTerminal
-                    output={job.output}
-                    autoScroll={state.autoScrollOutput}
-                    onToggleAutoScroll={toggleAutoScrollOutput}
-                  />
-                )}
-              </div>
+                  {/* Tab content */}
+                  <div role="tabpanel" data-testid={`tab-content-${state.activeTab}`}>
+                    {state.activeTab === 'logs' && (
+                      <LogsPanel
+                        logs={job.logs}
+                        autoScroll={state.autoScrollLogs}
+                        onToggleAutoScroll={toggleAutoScrollLogs}
+                      />
+                    )}
+                    {state.activeTab === 'params' && <ParamsPanel params={job.inferenceParams} />}
+                    {state.activeTab === 'metrics' && (
+                      <MetricsPanel
+                        metrics={job.gpuMetrics}
+                        tokensProcessed={job.tokensProcessed}
+                        tokensPerSecond={job.tokensPerSecond}
+                        inputTokens={job.inputTokens}
+                        outputTokens={job.outputTokens}
+                        durationMs={job.durationMs}
+                      />
+                    )}
+                    {state.activeTab === 'output' && (
+                      <OutputTerminal
+                        output={job.output}
+                        autoScroll={state.autoScrollOutput}
+                        onToggleAutoScroll={toggleAutoScrollOutput}
+                      />
+                    )}
+                  </div>
+                </>
+              )}
             </div>
           </motion.div>
         )}

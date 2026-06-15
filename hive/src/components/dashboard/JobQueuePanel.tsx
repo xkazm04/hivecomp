@@ -16,7 +16,7 @@ import {
   getQueueDepthColor,
   formatRate,
 } from '@/stores';
-import { useJobDetailsStore, createMockJobDetails } from '@/stores/job-details-store';
+import { useJobDetailsStore, createBaseJobDetails } from '@/stores/job-details-store';
 import { useScrollRevealList } from '@/hooks/useScrollReveal';
 import { ExpandableJobCard } from './ExpandableJobCard';
 import type { JobDetails } from '@/types/job-details';
@@ -243,16 +243,23 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
     [acceptJob]
   );
 
-  const { expandedJobIds, setExpanded } = useJobDetailsStore();
+  const { expandedJobIds, setExpanded, jobDetailsCache, loadingJobIds, errors } =
+    useJobDetailsStore();
 
-  // Convert QueuedJob to JobDetails for display
+  // Build JobDetails for display from REAL data only.
+  // Base view comes from the queued job; richer telemetry (logs, metrics,
+  // tokens, error trace) is merged in from the store's cache once the real
+  // `get_job_details` fetch (triggered on expand) resolves. No fabrication —
+  // unfilled fields render as clean "no data" states in the card.
   const jobDetailsMap = useMemo(() => {
     const map = new Map<string, JobDetails>();
     visibleJobs.forEach((job) => {
-      map.set(job.jobId, createMockJobDetails(job));
+      const base = createBaseJobDetails(job);
+      const real = jobDetailsCache.get(job.jobId);
+      map.set(job.jobId, real ? { ...base, ...real } : base);
     });
     return map;
-  }, [visibleJobs]);
+  }, [visibleJobs, jobDetailsCache]);
 
   const handleJobToggle = useCallback(
     (jobId: string, isExpanded: boolean) => {
@@ -494,6 +501,8 @@ export function JobQueuePanel({ prominence, defaultViewMode = 'detailed' }: JobQ
                       onToggle={(isExpanded) => handleJobToggle(job.jobId, isExpanded)}
                       onAccept={handleAcceptJob}
                       isAccepting={isAcceptingJob === job.jobId}
+                      isLoadingDetails={loadingJobIds.has(job.jobId)}
+                      detailsError={errors.get(job.jobId) ?? null}
                       itemRef={registerJobItem(job.jobId, index)}
                       style={getJobItemStyle(job.jobId)}
                     />

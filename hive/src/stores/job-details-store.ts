@@ -189,7 +189,28 @@ export async function cleanupJobDetailsEventListeners(): Promise<void> {
   await eventManager.cleanup();
 }
 
-// Helper to convert QueuedJob to JobDetails with mock data for demo
+/**
+ * Build a real (non-fabricated) JobDetails view from a QueuedJob.
+ *
+ * Only carries over the fields the backend actually provides on a queued job.
+ * Rich telemetry (logs, GPU metrics, tokens, error trace, output) is left
+ * empty/undefined until the real `get_job_details` Tauri command — or the
+ * realtime job_log/job_output/job_details_update events — populate it.
+ * The expandable card renders clean "no data" states for those, so workers
+ * never see invented numbers.
+ */
+export function createBaseJobDetails(job: import('@/types/job-queue').QueuedJob): JobDetails {
+  return {
+    ...job,
+    logs: [],
+    output: [],
+    retryCount: 0,
+  };
+}
+
+// Helper to convert QueuedJob to JobDetails with mock data for demo.
+// NOTE: For tests/storybook only — never rendered as production telemetry.
+// Production rendering uses createBaseJobDetails + real fetchJobDetails data.
 export function createMockJobDetails(job: import('@/types/job-queue').QueuedJob): JobDetails {
   const now = Date.now();
   const isProcessing = job.status === 'processing';
