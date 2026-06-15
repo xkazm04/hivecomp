@@ -7,11 +7,11 @@
 
 import { useCallback, useState, useMemo } from 'react';
 import { cn } from '@/lib/cn';
+import { getSeverityTokens } from '@/lib/alert-severity-styles';
 import type {
   AlertGroup as AlertGroupType,
   UnifiedAlert,
   CorrelationGraph,
-  AlertSeverity,
   RootCauseType,
 } from '@/types/alert-correlation';
 
@@ -129,39 +129,6 @@ function getRootCauseIcon(rootCause: RootCauseType) {
   }
 }
 
-function getSeverityStyles(severity: AlertSeverity) {
-  switch (severity) {
-    case 'critical':
-      return {
-        bg: 'bg-red-900/40 border-red-500/50',
-        text: 'text-red-400',
-        badge: 'bg-red-500/20 text-red-300',
-        icon: 'text-red-400',
-      };
-    case 'error':
-      return {
-        bg: 'bg-orange-900/30 border-orange-500/40',
-        text: 'text-orange-400',
-        badge: 'bg-orange-500/20 text-orange-300',
-        icon: 'text-orange-400',
-      };
-    case 'warning':
-      return {
-        bg: 'bg-amber-900/30 border-amber-500/40',
-        text: 'text-amber-400',
-        badge: 'bg-amber-500/20 text-amber-300',
-        icon: 'text-amber-400',
-      };
-    default:
-      return {
-        bg: 'bg-blue-900/30 border-blue-500/40',
-        text: 'text-blue-400',
-        badge: 'bg-blue-500/20 text-blue-300',
-        icon: 'text-blue-400',
-      };
-  }
-}
-
 function formatTimeAgo(timestamp: number): string {
   const seconds = Math.floor((Date.now() - timestamp) / 1000);
   if (seconds < 60) return 'just now';
@@ -182,7 +149,7 @@ interface AlertItemProps {
 }
 
 function AlertItem({ alert, onDismiss, onSelect, isSelected }: AlertItemProps) {
-  const styles = getSeverityStyles(alert.severity);
+  const styles = getSeverityTokens(alert.severity);
 
   return (
     <div
@@ -376,7 +343,7 @@ export function AlertGroup({
   onSelectAlert,
   maxCollapsedAlerts = 3,
 }: AlertGroupProps) {
-  const styles = getSeverityStyles(group.severity);
+  const styles = getSeverityTokens(group.severity);
   const Icon = useMemo(() => getRootCauseIcon(group.rootCause), [group.rootCause]);
   const visibleAlerts = useMemo(
     () => (group.isExpanded ? group.alerts : group.alerts.slice(0, maxCollapsedAlerts)),

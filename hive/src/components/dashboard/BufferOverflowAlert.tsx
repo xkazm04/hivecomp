@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { getSeverityTokens } from '@/lib/alert-severity-styles';
 import { useBufferOverflowState } from '@/hooks/useBufferOverflowAlert';
 import type { BufferOverflowAlert as BufferOverflowAlertType } from '@/stores';
 
@@ -57,10 +58,12 @@ interface AlertItemProps {
 
 function AlertItem({ alert, onDismiss }: AlertItemProps) {
   const timestamp = new Date(alert.timestamp * 1000).toLocaleTimeString();
+  // buffer overflow is always a critical (red) alert
+  const tokens = getSeverityTokens('critical');
 
   return (
     <div
-      className="flex items-start gap-3 p-3 bg-red-950/50 rounded-lg border border-red-500/30"
+      className={`flex items-start gap-3 p-3 rounded-lg border ${tokens.bg}`}
       data-testid={`buffer-overflow-alert-${alert.id}`}
     >
       <div className="flex-shrink-0">

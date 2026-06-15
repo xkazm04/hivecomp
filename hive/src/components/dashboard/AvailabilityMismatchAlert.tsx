@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { getSeverityTokens } from '@/lib/alert-severity-styles';
 import { useAvailabilityMismatchState } from '@/hooks/useAvailabilityMismatchAlert';
 import type { AvailabilityMismatchAlert as AvailabilityMismatchAlertType } from '@/stores';
 
@@ -41,14 +42,16 @@ interface AlertItemProps {
 
 function AlertItem({ alert, onDismiss }: AlertItemProps) {
   const timestamp = new Date(alert.timestamp * 1000).toLocaleTimeString();
+  // availability mismatch is always a warning-severity (amber) alert
+  const tokens = getSeverityTokens('warning');
 
   return (
     <div
-      className="flex items-start gap-3 p-3 bg-amber-950/50 rounded-lg border border-amber-500/30"
+      className={`flex items-start gap-3 p-3 rounded-lg border ${tokens.bg}`}
       data-testid={`availability-mismatch-alert-${alert.id}`}
     >
       <div className="flex-shrink-0">
-        <IdleTimeIcon className="w-5 h-5 text-amber-400" />
+        <IdleTimeIcon className={`w-5 h-5 ${tokens.icon}`} />
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">

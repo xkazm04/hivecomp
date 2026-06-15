@@ -1,4 +1,5 @@
 import { useCallback } from 'react';
+import { getSeverityTokens } from '@/lib/alert-severity-styles';
 import { useThermalThrottleState } from '@/hooks/useThermalThrottleWarning';
 import type { ThermalThrottleAlert } from '@/stores/alert-store';
 
@@ -65,26 +66,24 @@ interface AlertItemProps {
 function AlertItem({ alert, onDismiss }: AlertItemProps) {
   const timestamp = new Date(alert.timestamp).toLocaleTimeString();
   const isCritical = alert.severity === 'critical';
+  // critical = red, non-critical (high temp) maps to the canonical orange "error" palette
+  const tokens = getSeverityTokens(isCritical ? 'critical' : 'error');
 
   return (
     <div
-      className={`flex items-start gap-3 p-3 rounded-lg border ${
-        isCritical ? 'bg-red-950/50 border-red-500/30' : 'bg-orange-950/50 border-orange-500/30'
-      }`}
+      className={`flex items-start gap-3 p-3 rounded-lg border ${tokens.bg}`}
       data-testid={`thermal-throttle-alert-${alert.id}`}
     >
       <div className="flex-shrink-0">
         {isCritical ? (
-          <FlameIcon className="w-5 h-5 text-red-400 animate-pulse" />
+          <FlameIcon className={`w-5 h-5 ${tokens.icon} animate-pulse`} />
         ) : (
-          <ThermometerIcon className="w-5 h-5 text-orange-400" />
+          <ThermometerIcon className={`w-5 h-5 ${tokens.icon}`} />
         )}
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
-          <span
-            className={`text-xs font-medium ${isCritical ? 'text-red-300' : 'text-orange-300'}`}
-          >
+          <span className={`text-xs font-medium ${isCritical ? 'text-red-300' : 'text-orange-300'}`}>
             {isCritical ? 'Thermal Throttle' : 'High Temperature'}
           </span>
           <span className={`text-[10px] ${isCritical ? 'text-red-400/60' : 'text-orange-400/60'}`}>

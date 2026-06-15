@@ -8,6 +8,7 @@
 import { useEffect, useCallback } from 'react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { cn } from '@/lib/cn';
+import { getSeverityTokens } from '@/lib/alert-severity-styles';
 import { Button } from '@/components/ui/Button';
 import { Tooltip } from '@/components/ui/Tooltip';
 import {
@@ -36,7 +37,7 @@ function AlertCard({ alert, onDismiss }: AlertCardProps) {
   const icon = getAlertTypeIcon(alert.type);
   const timeUntil = formatTimeUntilIssue(alert.estimatedMinutesUntilIssue);
 
-  const borderClass = alert.severity === 'critical' ? 'border-red-500/50' : 'border-yellow-500/50';
+  const borderClass = getSeverityTokens(alert.severity).border;
 
   return (
     <motion.div
@@ -138,8 +139,7 @@ function AlertCard({ alert, onDismiss }: AlertCardProps) {
 }
 
 function SeverityBadge({ severity }: { severity: AlertSeverity }) {
-  const colorClass =
-    severity === 'critical' ? 'bg-red-500/30 text-red-300' : 'bg-yellow-500/30 text-yellow-300';
+  const colorClass = getSeverityTokens(severity).badge;
 
   return (
     <span
