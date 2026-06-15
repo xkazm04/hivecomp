@@ -162,8 +162,15 @@ function ToggleSetting({
 
 export function ConstraintSettingsPanel() {
   const { selectedDevice } = useGpuStore();
-  const { enforcementConfig, isLoading, fetchEnforcementConfig, updateEnforcementConfig } =
-    useConstraintStore();
+  const {
+    enforcementConfig,
+    limitOverrides,
+    isLoading,
+    fetchEnforcementConfig,
+    updateEnforcementConfig,
+    loadLimitOverrides,
+    updateLimitOverrides,
+  } = useConstraintStore();
 
   const [isUpdating, setIsUpdating] = useState(false);
   const [localSettings, setLocalSettings] = useState<{
@@ -186,24 +193,27 @@ export function ConstraintSettingsPanel() {
     [selectedDevice]
   );
 
-  // Initialize local settings from enforcement config
+  // Initialize local settings from enforcement config + persisted overrides
   useEffect(() => {
     fetchEnforcementConfig();
+    loadLimitOverrides();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
     if (enforcementConfig && !localSettings) {
+      // Prefer the user's persisted hardware-limit overrides; fall back to the
+      // GPU-aware smart defaults when no override has been saved yet.
       setLocalSettings({
-        temperatureLimit: smartDefaults.temperature.limit, // Use smart default
-        maxVramPercent: smartDefaults.vram.maxPercent,
-        maxGpuPercent: smartDefaults.gpuUtilization.maxPercent,
-        bandwidthCapMbps: smartDefaults.bandwidth.capMbps,
+        temperatureLimit: limitOverrides?.temperatureLimit ?? smartDefaults.temperature.limit,
+        maxVramPercent: limitOverrides?.maxVramPercent ?? smartDefaults.vram.maxPercent,
+        maxGpuPercent: limitOverrides?.maxGpuPercent ?? smartDefaults.gpuUtilization.maxPercent,
+        bandwidthCapMbps: limitOverrides?.bandwidthCapMbps ?? smartDefaults.bandwidth.capMbps,
         gracePeriodSeconds: enforcementConfig.gracePeriodSeconds,
         abortOnViolation: enforcementConfig.abortCurrentJobOnViolation,
       });
     }
-  }, [enforcementConfig, localSettings, smartDefaults]);
+  }, [enforcementConfig, limitOverrides, localSettings, smartDefaults]);
 
   // Check if settings match recommended defaults
   const settingsComparison = useMemo(() => {
@@ -239,11 +249,21 @@ export function ConstraintSettingsPanel() {
           gracePeriodSeconds: newSettings.gracePeriodSeconds,
           abortCurrentJobOnViolation: newSettings.abortOnViolation,
         });
+        // Persist the hardware-limit overrides (temperature / VRAM% / GPU% /
+        // bandwidth). These have no field on the backend enforcement config,
+        // so they are stored via the constraint store's localStorage-backed
+        // override action instead of being dropped on the floor.
+        updateLimitOverrides({
+          temperatureLimit: newSettings.temperatureLimit,
+          maxVramPercent: newSettings.maxVramPercent,
+          maxGpuPercent: newSettings.maxGpuPercent,
+          bandwidthCapMbps: newSettings.bandwidthCapMbps,
+        });
       } finally {
         setIsUpdating(false);
       }
     },
-    [localSettings, enforcementConfig, updateEnforcementConfig]
+    [localSettings, enforcementConfig, updateEnforcementConfig, updateLimitOverrides]
   );
 
   const handleResetToRecommended = useCallback(async () => {
@@ -267,10 +287,17 @@ export function ConstraintSettingsPanel() {
         gracePeriodSeconds: recommendedSettings.gracePeriodSeconds,
         abortCurrentJobOnViolation: recommendedSettings.abortOnViolation,
       });
+      // Persist the recommended hardware limits alongside the enforcement config.
+      updateLimitOverrides({
+        temperatureLimit: recommendedSettings.temperatureLimit,
+        maxVramPercent: recommendedSettings.maxVramPercent,
+        maxGpuPercent: recommendedSettings.maxGpuPercent,
+        bandwidthCapMbps: recommendedSettings.bandwidthCapMbps,
+      });
     } finally {
       setIsUpdating(false);
     }
-  }, [enforcementConfig, smartDefaults, updateEnforcementConfig]);
+  }, [enforcementConfig, smartDefaults, updateEnforcementConfig, updateLimitOverrides]);
 
   if (isLoading || !localSettings) {
     return (

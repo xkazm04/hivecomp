@@ -1,16 +1,79 @@
 import { create } from 'zustand';
 import { invoke } from '@/lib/tauri';
+import { createLogger } from '@/lib/logger';
 import type {
   ConstraintViolationStatus,
   ConstraintEnforcementConfig,
   ConstraintCheckResult,
 } from '@/types/constraints';
 
+const logger = createLogger('ConstraintStore');
+
+/**
+ * Storage key for hardware-limit overrides (temperature / VRAM% / GPU% /
+ * bandwidth). These limits have no field on the backend
+ * `ConstraintEnforcementConfig` yet, so until a Tauri command accepts them we
+ * persist them to localStorage so they survive reloads and reflect real state
+ * in the smart-defaults comparison. See backend follow-up note in the store.
+ */
+const CONSTRAINT_LIMIT_OVERRIDES_KEY = 'hive_constraint_limit_overrides';
+
+/**
+ * User-chosen hardware limits that are NOT yet enforced by the backend
+ * enforcement config. Persisted to localStorage only (advisory until the
+ * backend gains matching fields).
+ */
+export interface ConstraintLimitOverrides {
+  /** Maximum GPU temperature in Celsius */
+  temperatureLimit: number;
+  /** Maximum VRAM usage as a percentage (0-100) */
+  maxVramPercent: number;
+  /** Maximum GPU utilization as a percentage (0-100) */
+  maxGpuPercent: number;
+  /** Bandwidth cap in Mbps, or null for uncapped */
+  bandwidthCapMbps: number | null;
+}
+
+function isLimitOverrides(value: unknown): value is ConstraintLimitOverrides {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    typeof v.temperatureLimit === 'number' &&
+    typeof v.maxVramPercent === 'number' &&
+    typeof v.maxGpuPercent === 'number' &&
+    (typeof v.bandwidthCapMbps === 'number' || v.bandwidthCapMbps === null)
+  );
+}
+
+function loadLimitOverrides(): ConstraintLimitOverrides | null {
+  try {
+    const stored = localStorage.getItem(CONSTRAINT_LIMIT_OVERRIDES_KEY);
+    if (!stored) return null;
+    const parsed: unknown = JSON.parse(stored);
+    if (!isLimitOverrides(parsed)) {
+      logger.warn('Discarding constraint limit overrides: stored value failed validation');
+      localStorage.removeItem(CONSTRAINT_LIMIT_OVERRIDES_KEY);
+      return null;
+    }
+    return parsed;
+  } catch (err) {
+    logger.error('Failed to load constraint limit overrides:', err);
+    try {
+      localStorage.removeItem(CONSTRAINT_LIMIT_OVERRIDES_KEY);
+    } catch {
+      // ignore
+    }
+    return null;
+  }
+}
+
 interface ConstraintState {
   // Current violation status
   violationStatus: ConstraintViolationStatus | null;
   // Enforcement configuration
   enforcementConfig: ConstraintEnforcementConfig | null;
+  // Hardware-limit overrides not yet enforced by the backend (localStorage-backed)
+  limitOverrides: ConstraintLimitOverrides | null;
   // Whether monitoring is active
   isMonitoringActive: boolean;
   // Loading states
@@ -28,6 +91,14 @@ interface ConstraintState {
   checkConstraints: () => Promise<ConstraintCheckResult | null>;
   forceClearViolation: () => Promise<void>;
   updateEnforcementConfig: (config: ConstraintEnforcementConfig) => Promise<void>;
+  /** Hydrate hardware-limit overrides from localStorage into the store. */
+  loadLimitOverrides: () => void;
+  /**
+   * Persist hardware-limit overrides (temperature / VRAM% / GPU% / bandwidth).
+   * Currently localStorage-only since the backend enforcement config has no
+   * matching fields — see backend follow-up note on the action implementation.
+   */
+  updateLimitOverrides: (overrides: ConstraintLimitOverrides) => void;
   canAcceptJobs: () => Promise<boolean>;
   clearError: () => void;
 }
@@ -115,6 +186,7 @@ function mapConfigToBackend(config: ConstraintEnforcementConfig): BackendEnforce
 export const useConstraintStore = create<ConstraintState>((set, get) => ({
   violationStatus: null,
   enforcementConfig: null,
+  limitOverrides: null,
   isMonitoringActive: false,
   isLoading: false,
   isCheckingConstraints: false,
@@ -219,6 +291,32 @@ export const useConstraintStore = create<ConstraintState>((set, get) => ({
         isLoading: false,
         error: err instanceof Error ? err.message : String(err),
       });
+    }
+  },
+
+  loadLimitOverrides: () => {
+    const overrides = loadLimitOverrides();
+    if (overrides) {
+      set({ limitOverrides: overrides });
+    }
+  },
+
+  updateLimitOverrides: (overrides: ConstraintLimitOverrides) => {
+    // Optimistically update in-memory state so the UI reflects the change.
+    set({ limitOverrides: overrides });
+    // Persist to localStorage so the limits survive reloads.
+    //
+    // BACKEND FOLLOW-UP: these limits (temperature / VRAM% / GPU% / bandwidth)
+    // are advisory only — `ConstraintEnforcementConfig` and the
+    // `update_constraint_enforcement_config` Tauri command have no fields for
+    // them, so they are NOT yet enforced by the monitor. When the backend
+    // config gains these fields, route this through `updateEnforcementConfig`
+    // (or a dedicated command) instead of localStorage.
+    try {
+      localStorage.setItem(CONSTRAINT_LIMIT_OVERRIDES_KEY, JSON.stringify(overrides));
+    } catch (err) {
+      logger.error('Failed to persist constraint limit overrides:', err);
+      set({ error: err instanceof Error ? err.message : String(err) });
     }
   },
 
