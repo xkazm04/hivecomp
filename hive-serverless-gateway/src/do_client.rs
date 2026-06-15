@@ -12,6 +12,7 @@ use tokio::time::sleep;
 use tracing::{debug, error, info, warn};
 
 use crate::model_mapping::{FalImage, FalQueueResponse, FalQueueStatus, FalRequestParams, FalResponse};
+use crate::url_safety::UrlSafetyPolicy;
 
 /// Error codes mapped from DO API failures.
 #[derive(Debug, Clone, Copy)]
@@ -287,9 +288,19 @@ impl DoClient {
     }
 
     /// Download an image from a URL.
+    ///
+    /// The image URL originates from the fal-ai response body. fal-ai is a
+    /// trusted upstream, but the URL is response data; as defense-in-depth we
+    /// reject any URL pointing at loopback/link-local/private ranges so a
+    /// compromised or misbehaving upstream cannot pivot the gateway internally.
     async fn download_image(&self, url: &str) -> Result<Vec<u8>, DoError> {
+        let safe_url = UrlSafetyPolicy::deny_list().validate(url).map_err(|e| DoError {
+            code: DoErrorCode::BadRequest,
+            message: format!("Unsafe image URL: {}", e),
+        })?;
+
         let resp = self.http
-            .get(url)
+            .get(safe_url)
             .send()
             .await
             .map_err(|e| DoError {

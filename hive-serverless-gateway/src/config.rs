@@ -2,6 +2,8 @@
 
 use std::env;
 
+use crate::url_safety::UrlSafetyPolicy;
+
 /// Configuration loaded from environment variables.
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -21,6 +23,8 @@ pub struct Config {
     pub rate_limit_rpm: u32,
     /// Port for HTTP health check endpoint
     pub health_port: u16,
+    /// SSRF safety policy for untrusted outbound URLs (payload_url, result_url).
+    pub url_safety: UrlSafetyPolicy,
 }
 
 impl Config {
@@ -53,6 +57,7 @@ impl Config {
                 .unwrap_or_else(|_| "8003".to_string())
                 .parse()
                 .unwrap_or(8003),
+            url_safety: UrlSafetyPolicy::from_env(),
         }
     }
 }

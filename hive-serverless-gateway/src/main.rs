@@ -10,6 +10,7 @@ mod config;
 mod do_client;
 mod health;
 mod model_mapping;
+mod url_safety;
 mod ws_client;
 
 use std::net::SocketAddr;
@@ -26,6 +27,7 @@ use config::Config;
 use do_client::DoClient;
 use health::{health_router, HealthState};
 use model_mapping::build_fal_params;
+use url_safety::UrlSafetyPolicy;
 use ws_client::{JobAssignment, WsClient, WsOutMessage};
 
 /// Response from coordinator worker registration.
@@ -57,6 +59,14 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     let cfg = Config::from_env();
     info!(node_id = cfg.node_id, region = cfg.region, "Starting serverless gateway");
+    if cfg.url_safety.has_allow_list() {
+        info!("Outbound URL safety: allow-list mode (GATEWAY_ALLOWED_UPSTREAM_HOSTS configured)");
+    } else {
+        info!("Outbound URL safety: deny-list mode (loopback/link-local/private ranges blocked)");
+    }
+
+    // SSRF policy for untrusted job-supplied URLs (payload_url / result_url).
+    let url_safety = cfg.url_safety.clone();
 
     // Shutdown signal
     let (shutdown_tx, shutdown_rx) = watch::channel(false);
@@ -150,7 +160,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
                         // Process in background
                         let tx = ws.tx.clone();
                         let hs = health_state.clone();
-                        process_job(assignment, &do_client, &http, tx, hs).await;
+                        process_job(assignment, &do_client, &http, &url_safety, tx, hs).await;
                     }
                     None => {
                         warn!("Job channel closed, exiting");
@@ -183,6 +193,7 @@ async fn process_job(
     assignment: JobAssignment,
     do_client: &DoClient,
     http: &Client,
+    url_safety: &UrlSafetyPolicy,
     ws_tx: tokio::sync::mpsc::Sender<WsOutMessage>,
     health: HealthState,
 ) {
@@ -199,7 +210,7 @@ async fn process_job(
         .await;
 
     // Step 1: Fetch plaintext payload
-    let payload = match fetch_payload(http, &assignment.payload_url).await {
+    let payload = match fetch_payload(http, url_safety, &assignment.payload_url).await {
         Ok(p) => p,
         Err(e) => {
             error!(job_id = job_id, error = %e, "Failed to fetch payload");
@@ -242,7 +253,7 @@ async fn process_job(
     let result_hash = format!("sha256:{}", hex::encode(hasher.finalize()));
 
     // Step 5: Upload result to result_url
-    if let Err(e) = upload_result(http, &assignment.result_url, &image_bytes).await {
+    if let Err(e) = upload_result(http, url_safety, &assignment.result_url, &image_bytes).await {
         error!(job_id = job_id, error = %e, "Failed to upload result");
         report_failure(&ws_tx, &job_id, &format!("Result upload failed: {}", e), &health).await;
         return;
@@ -268,11 +279,17 @@ async fn process_job(
 }
 
 /// Fetch the plaintext JSON payload from the developer's payload URL.
+///
+/// `payload_url` is supplied by the dispatcher/developer and is UNTRUSTED, so
+/// it is validated against the SSRF policy and fails closed before any request
+/// is made.
 async fn fetch_payload(
     http: &Client,
+    url_safety: &UrlSafetyPolicy,
     payload_url: &str,
 ) -> Result<PlaintextPayload, Box<dyn std::error::Error + Send + Sync>> {
-    let resp = http.get(payload_url).send().await?;
+    let safe_url = url_safety.validate(payload_url)?;
+    let resp = http.get(safe_url).send().await?;
     if !resp.status().is_success() {
         let body = resp.text().await?;
         return Err(format!("Payload fetch failed ({}): {}", payload_url, body).into());
@@ -282,13 +299,18 @@ async fn fetch_payload(
 }
 
 /// Upload result image bytes to the developer's result URL.
+///
+/// `result_url` is supplied by the dispatcher/developer and is UNTRUSTED, so it
+/// is validated against the SSRF policy and fails closed before any request.
 async fn upload_result(
     http: &Client,
+    url_safety: &UrlSafetyPolicy,
     result_url: &str,
     image_bytes: &[u8],
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let safe_url = url_safety.validate(result_url)?;
     let resp = http
-        .post(result_url)
+        .post(safe_url)
         .header("Content-Type", "image/png")
         .body(image_bytes.to_vec())
         .send()
