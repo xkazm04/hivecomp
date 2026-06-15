@@ -1,0 +1,24 @@
+# hivecomp — harness learnings
+
+## Structural facts
+- **2026-06-15** — Stack: **Tauri + Vite + React 19 + TS + Zustand + Tailwind v4** desktop app. Frontend = `hive/`, Rust backend = `hive/src-tauri/`, Python coordinator = `hive-coordinator/`. (The Vibeman project registry mislabels the type as "nextjs" — it is **not** Next.js. Build = `hive/` `npm run build` = `tsc && vite build`.)
+- **2026-06-15** — Tailwind v4 here has **no `tailwind.config` and no safelist**, so runtime-interpolated class names are purged by JIT. `grid-cols-${n}`, `bg-${c}-500/20`, etc. silently produce no CSS. Bit `WidgetGrid.tsx` (advanced 7-col grid collapsed to 1) and `ContributionHistoryChart.tsx`. Use literal full class strings or inline `style`.
+- **2026-06-15** — Large **"built but never mounted"** pattern across the app: fully-coded features sit dead because no page renders/mounts them — model comparison (`ComparisonTable`/`ComparisonBar`), the real 24-achievement system, benchmark history, the cache-metrics layer (`lib/cache/`), the GPU-recommendation engine (`getRecommendedModel`/`estimateEarnings` in `lib/gpu-compatibility.ts`), the real job-history hook (`useWorkerJobs`), the whole P2P surface, and the whole Character DNA UI. Grep for a component's usages before assuming it's wired.
+- **2026-06-15** — **Deprecated stores still wired:** `settings-store`/`density-store`/`display-store` are split-brain duplicates of the consolidated `useUISettingsStore` (localStorage key `gpu-hive-ui-settings`). `reputation-store.ts` is marked `@deprecated` yet its `useAchievements` selector is the real achievement data source (`ReputationPanel` uses it).
+- **2026-06-15** — `ModelType` union lives in `hive/src/lib/model-catalog.ts` + `types/models.ts`. Hardcoded per-model maps drift from it (developer `MODEL_DEFAULTS`, `JobTimeoutTracker` `expectedTimes` keyed on dead `sd-1.5`/`sdxl-*`/`fibo`). Type such maps as `Record<ModelType, …>` so drift is a compile error.
+- **2026-06-15** — Worker dashboards run largely on **local/mock state**, not live coordinator calls. Several Tauri commands are thin: `get_job_details` returns only basic queue fields (no logs/metrics/tokens), `retry_queue_job` is **not implemented**, and `ConstraintEnforcementConfig` has no fields for temp/VRAM/GPU%/bandwidth limits (they're advisory-only).
+- **2026-06-15** — `routes/ReputationPage.tsx` and `routes/PoolsPage.tsx` are thin wrappers around the real `components/.../{Reputation,Pools}Page.tsx`. Not harmful duplicates. The real `usePools.ts` is a ~310-line **dead** parallel data layer (camelCase) diverging from the snake_case `pool-store` — safe to delete.
+- **2026-06-15** — Baseline `tsc --noEmit` = **112 errors** (pre-existing; reduced to 105 after this run's typed maps + dead-import cleanup). `vite build` succeeds. `vitest` = 368 pass / 5 fail, all 5 in `src/lib/p2p/__tests__/` (untracked WIP).
+
+## Conventions enforced
+- **2026-06-15** — Accessible modal precedent: `@/components/ui/ConfirmDialog` provides role="dialog" + aria-modal + focus trap + Escape — mirror it for new modals (used to fix ManualDownloadModal + CreateCharacterModal).
+- **2026-06-15** — User feedback via `useToast` (used in `ModelsSection`), not `console.error` / native `confirm()`/`alert()`. Spinner/empty/error-state primitives exist (`Spinner`, `EmptyState`, `SkeletonPanel`) — reuse them.
+- **2026-06-15** — Zustand stores generally expose `isLoading`/`error`/`lastUpdatedAt` flags already; panels frequently fail to read `error` — wire the three states (loading/error/empty) distinctly.
+
+## Anti-patterns to avoid
+- **2026-06-15** — **Never let a write-subagent run any git command** on the shared checkout. One implementer ran `git stash`/`git stash pop` mid-wave while 4 siblings were editing the same tree — the concurrent-worktree hazard. The pop happened to restore cleanly, but it could have reverted siblings' uncommitted edits. Verify feature markers after any such slip.
+- **2026-06-15** — Don't trust the project-registry "type": it says nextjs; the app is Tauri+Vite. Always confirm stack from `hive/package.json`.
+
+## Open follow-ups (from the 2026-06-15 Feature-Scout + UI-Perfectionist run)
+- See **`docs/harness/featscout-uiperf-2026-06-15/FOLLOWUPS.md`** for the full list (45 findings not auto-fixed): escalations (mount P2P + Character DNA UIs, payout flow, unified Alert Center, widget customization), deferred-WIP (onboarding, deprecated-store migration, specta type-sync), backend gaps (job telemetry, `retry_queue_job`, constraint enforcement, developer credit balance), and lower-priority Medium/Low items.
+- The hivecomp working tree carried a large **uncommitted WIP** (onboarding refactor, `ui/form/`, `p2p/`, `ModelTable`, `GpuInfoCard`) during this run. Fix commits to shared files bundle that WIP (user-approved). A clean re-run should wait until that WIP is committed/stashed.
